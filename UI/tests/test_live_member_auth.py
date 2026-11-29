@@ -301,6 +301,66 @@ class TestLoginWindowMemberFlow:
         assert member["qr_code"] == ""
         assert member["has_active_subscription"] is False
 
+    def test_login_window_frozen_member_sees_frozen_package(
+        self, mock_repos
+    ):
+        frozen_user = User(
+            username="hv_frozen",
+            full_name="Phạm Bảo Lưu",
+            phone="0901234567",
+            email="frozen@gym.vn",
+            password_hash="secret123",
+            role_id=RoleID.MEMBER.value,
+            status=UserStatus.ACTIVE.value,
+        )
+        frozen_sub = MemberSubscription(
+            subscription_id="SUB-FRZ-01",
+            username="hv_frozen",
+            plan_id="PLAN-VIP",
+            status=SubscriptionStatus.FROZEN.value,
+            start_date=datetime(2026, 1, 1).date(),
+            end_date=datetime(2027, 1, 1).date(),
+            freeze_start_date=datetime(2026, 6, 1).date(),
+            freeze_end_date=datetime(2026, 6, 15).date(),
+            remaining_pt_sessions=6,
+            qr_code="GYM-QR-FRZ01",
+        )
+        plan = PackagePlan(
+            plan_id="PLAN-VIP",
+            name="Gói Tập VIP 12 Tháng",
+        )
+        mock_repos["user_repo"].find_by_username.return_value = frozen_user
+        mock_repos["user_repo"].authenticate.return_value = frozen_user
+        mock_repos["sub_repo"].find_active_by_username.return_value = None
+        mock_repos["sub_repo"].find_latest_by_username.return_value = (
+            frozen_sub
+        )
+        mock_repos["pkg_repo"].get_by_id.return_value = plan
+
+        win = LoginWindow(
+            role="MEMBER",
+            user_repo=mock_repos["user_repo"],
+            subscription_repo=mock_repos["sub_repo"],
+            package_repo=mock_repos["pkg_repo"],
+        )
+        win.txt_username.setText("hv_frozen")
+        win.txt_password.setText("secret123")
+
+        received_data = []
+        win.login_success.connect(lambda data: received_data.append(data))
+
+        win.handle_login()
+
+        assert len(received_data) == 1
+        member = received_data[0]["member"]
+        assert member["package_name"] == "Gói Tập VIP 12 Tháng"
+        assert member["package_name"] != "Chưa có gói tập"
+        assert member["subscription_status"] == "FROZEN"
+        assert member["status"] == "Đang bảo lưu"
+        assert member["has_active_subscription"] is False
+        assert member["freeze_start_date"] == "2026-06-01"
+        assert member["freeze_end_date"] == "2026-06-15"
+
 
 # ---------------------------------------------------------------------------
 # 3. Tests for MemberPortalWindow Subscription & History Behaviors
@@ -337,6 +397,29 @@ class TestMemberPortalWindowFeatures:
         empty_title_lbl = win.findChild(QLabel, "empty_state_title")
         assert empty_title_lbl is not None
         assert empty_title_lbl.text() == "Bạn Chưa Có Gói Tập Nào"
+
+    def test_member_portal_frozen_subscription_state(self):
+        member_data = {
+            "code": "HV_FROZEN",
+            "name": "Phạm Bảo Lưu",
+            "package_name": "Gói Tập VIP 12 Tháng",
+            "status": "Đang bảo lưu",
+            "subscription_status": "FROZEN",
+            "freeze_start_date": "2026-06-01",
+            "freeze_end_date": "2026-06-15",
+            "qr_code": "GYM-QR-FRZ01",
+            "has_active_subscription": False,
+        }
+        win = MemberPortalWindow(current_member=member_data)
+        assert win.has_active_subscription() is False
+        assert win.qr_code.isHidden() is True
+        assert win.btn_confirm.isEnabled() is False
+        assert "bảo lưu" in win.btn_confirm.text().lower()
+
+        frozen_title = win.findChild(QLabel, "frozen_state_title")
+        assert frozen_title is not None
+        assert frozen_title.text() == "Gói Tập Đang Được Bảo Lưu"
+        assert win.findChild(QLabel, "empty_state_title") is None
 
     def test_member_portal_loads_checkin_repository_logs(self):
         mock_checkin_repo = MagicMock(spec=CheckInRepository)

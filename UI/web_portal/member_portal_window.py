@@ -115,9 +115,25 @@ class MemberPortalWindow(QMainWindow):
         """Public helper to query subscription active state."""
         return self._has_active_sub
 
+    def _is_frozen_subscription(self) -> bool:
+        """Return True when the member's subscription is frozen."""
+        if not self.member:
+            return False
+        return (
+            self.member.get("subscription_status") == "FROZEN"
+            or self.member.get("status") == "Đang bảo lưu"
+        )
+
     def _evaluate_active_subscription(self) -> bool:
         """Evaluate whether current member has an active subscription."""
         if not self.member:
+            return False
+
+        if self.member.get("subscription_status") in (
+            "FROZEN",
+            "EXPIRED",
+            "CANCELLED",
+        ):
             return False
 
         if "has_active_subscription" in self.member:
@@ -211,6 +227,95 @@ class MemberPortalWindow(QMainWindow):
             badge_status = QLabel(f"  {str(self.member.get('status', 'ACTIVE')).upper()}  ")
             badge_status.setStyleSheet(
                 "color: #4ADE80; background-color: #064E3B; border-radius: 4px; "
+                "font-size: 11px; font-weight: bold; padding: 4px;"
+            )
+            badge_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            c_layout.addWidget(badge_status)
+
+        elif self._is_frozen_subscription():
+            card_frame.setStyleSheet("""
+                QFrame#cardFrame {
+                    background: qlineargradient(
+                        x1:0, y1:0, x2:1, y2:1,
+                        stop:0 #1E293B, stop:1 #0F172A
+                    );
+                    border: 1px solid #F59E0B;
+                    border-radius: 16px;
+                    padding: 24px;
+                }
+            """)
+            c_layout = QVBoxLayout(card_frame)
+            c_layout.setSpacing(14)
+            c_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            lbl_frozen_icon = QLabel("❄️")
+            lbl_frozen_icon.setStyleSheet(
+                "font-size: 44px; margin-bottom: 4px;"
+            )
+            lbl_frozen_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            c_layout.addWidget(lbl_frozen_icon)
+
+            lbl_frozen_title = QLabel("Gói Tập Đang Được Bảo Lưu")
+            lbl_frozen_title.setObjectName("frozen_state_title")
+            lbl_frozen_title.setStyleSheet(
+                f"color: {TEXT_PRIMARY}; font-size: 16px; font-weight: bold;"
+            )
+            lbl_frozen_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            c_layout.addWidget(lbl_frozen_title)
+
+            pkg_name = self.member.get("package_name") or "Gói tập hiện tại"
+            f_start = self.member.get("freeze_start_date") or ""
+            f_end = self.member.get("freeze_end_date") or ""
+            if f_start and f_end:
+                frozen_desc = (
+                    f"{pkg_name}\n"
+                    f"Thời gian bảo lưu: {f_start} → {f_end}\n"
+                    f"Gói tập sẽ tự động mở lại vào ngày {f_end}."
+                )
+            elif f_end:
+                frozen_desc = (
+                    f"{pkg_name}\n"
+                    f"Gói tập sẽ tự động mở lại vào ngày {f_end}."
+                )
+            else:
+                frozen_desc = (
+                    f"{pkg_name}\n"
+                    "Gói tập đang được tạm ngưng theo lịch bảo lưu."
+                )
+
+            lbl_frozen_text = QLabel(frozen_desc)
+            lbl_frozen_text.setObjectName("frozen_state_text")
+            lbl_frozen_text.setStyleSheet(
+                f"color: {TEXT_SECONDARY}; font-size: 12px; line-height: 1.4;"
+            )
+            lbl_frozen_text.setWordWrap(True)
+            lbl_frozen_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            c_layout.addWidget(lbl_frozen_text)
+
+            self.qr_code = QRWidget(
+                data="",
+                size=160,
+                caption="",
+            )
+            self.qr_code.hide()
+            c_layout.addWidget(self.qr_code)
+
+            code_val = (
+                self.member.get("code")
+                or self.member.get("username", "—")
+            )
+            lbl_code = QLabel(f"MÃ SỐ: {code_val}")
+            lbl_code.setStyleSheet(
+                f"color: {TEXT_SECONDARY}; font-size: 13px; "
+                "font-weight: bold; margin-top: 8px;"
+            )
+            lbl_code.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            c_layout.addWidget(lbl_code)
+
+            badge_status = QLabel("  ĐANG BẢO LƯU  ")
+            badge_status.setStyleSheet(
+                "color: #FBBF24; background-color: rgba(120, 53, 15, 0.6); "
+                "border: 1px solid #F59E0B; border-radius: 4px; "
                 "font-size: 11px; font-weight: bold; padding: 4px;"
             )
             badge_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -407,7 +512,12 @@ class MemberPortalWindow(QMainWindow):
 
         if not has_sub:
             self.btn_confirm.setEnabled(False)
-            self.btn_confirm.setText("Chưa có gói tập để đặt lịch")
+            if self._is_frozen_subscription():
+                self.btn_confirm.setText(
+                    "Gói tập đang bảo lưu — chưa thể đặt lịch"
+                )
+            else:
+                self.btn_confirm.setText("Chưa có gói tập để đặt lịch")
             self.cbo_booking_pt.setEnabled(False)
             self.dt_booking.setEnabled(False)
             self.cbo_booking_slot.setEnabled(False)
