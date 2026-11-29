@@ -201,6 +201,42 @@ class SubscriptionRepository(BaseRepository[MemberSubscription]):
         )
         return affected_rows == 1
 
+    def renew_or_upgrade_with_cursor(
+        self,
+        cursor: MySQLCursor,
+        subscription_id: str,
+        plan_id: str,
+        start_date: date,
+        end_date: Optional[date],
+        remaining_check_in_sessions: Optional[int],
+        remaining_pt_sessions: Optional[int],
+        status: str,
+    ) -> bool:
+        """Update subscription plan, dates, sessions, and status."""
+        query = (
+            "UPDATE `MemberSubscription` "
+            "SET `PlanId` = %s, `StartDate` = %s, `EndDate` = %s, "
+            "`RemainingCheckInSessions` = %s, `RemainingPtSessions` = %s, "
+            "`Status` = %s "
+            "WHERE `SubscriptionId` = %s AND `Status` IN (%s, %s)"
+        )
+        affected_rows = self.execute_with_cursor(
+            cursor,
+            query,
+            (
+                plan_id,
+                start_date,
+                end_date,
+                remaining_check_in_sessions,
+                remaining_pt_sessions,
+                status,
+                subscription_id,
+                SubscriptionStatus.ACTIVE.value,
+                SubscriptionStatus.EXPIRED.value,
+            ),
+        )
+        return affected_rows == 1
+
     def sync_scheduled_freezes(
         self, as_of_date: Optional[date] = None
     ) -> List[Dict[str, Any]]:

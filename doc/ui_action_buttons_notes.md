@@ -8,7 +8,8 @@ Tài liệu này tổng hợp chi tiết kết quả rà soát, đối chiếu v
 
 | Màn Hình | Tên Nút | Kiểu Giao Diện (QSS) | Trạng Thái Xử Lý | Dialog Tham Chiếu WinUI 3 | Ghi Chú Nghiệp Vụ & Bố Cục |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Quản lý hội viên** (`MembersPage`) | `Sửa` | `tableAction` | Hoạt động đầy đủ | `UserEditDialog.xaml` | Cho phép sửa họ tên, số điện thoại, email và giới tính của hội viên qua `EditMemberDialog`. |
+| **Quản lý hội viên** (`MembersPage`) | `Gia hạn / Nâng cấp` | `tableAction` (`success`) | Hoạt động đầy đủ | `RenewUpgradeModal.xaml` | Kiểm tra điều kiện hợp lệ (UC2.3 luồng 2.1) và mở `RenewUpgradeDialog` để gia hạn gói hiện tại hoặc nâng cấp lên gói mới kèm tính khấu trừ tỷ lệ và thu tiền. |
+| | `Sửa` | `tableAction` | Hoạt động đầy đủ | `UserEditDialog.xaml` | Cho phép sửa họ tên, số điện thoại, email và giới tính của hội viên qua `EditMemberDialog`. |
 | | `Bảo lưu` | `tableAction` (`warning`) | Hoạt động đầy đủ | `FreezeSubscriptionDialog.xaml` | Tiếp nhận ngày bắt đầu, ngày mở lại, lý do bảo lưu và cộng bù ngày vào `EndDate` qua `FreezeSubscriptionDialog`. Không có nút mở lại thủ công: hệ thống tự động mở lại gói (`ACTIVE`) khi đến ngày kết thúc bảo lưu. |
 | | `Hủy gói` | `tableAction` (`danger`) | Hoạt động đầy đủ | `CancelSubscriptionDialog.xaml` | Xác nhận hủy gói tập đang hoạt động hoặc đang bảo lưu qua `CancelSubscriptionDialog`, yêu cầu lý do và thu hồi lượt/trạng thái gói. |
 | | *(Mở chi tiết)* | *(Double-click dòng)* | Hoạt động đầy đủ | `MemberDetailDialog.xaml` | Đã bỏ nút "Chi tiết" để nhường không gian cho 3 nút trên; double-click vào dòng để mở chi tiết thẻ & QR. |
@@ -32,8 +33,9 @@ Tài liệu này tổng hợp chi tiết kết quả rà soát, đối chiếu v
 * **Tệp mã nguồn**: `UI/desktop_portal/views/members_page.py`
 * **Vấn đề đã xử lý**: 
   - Trước đây, việc hiển thị cùng lúc 4 nút (`Sửa`, `Chi tiết`, `Bảo lưu`, `Hủy gói`) khiến các chữ "Bảo lưu" và "Hủy gói" bị ép vụn, xén mất đuôi chữ (`Bảo l...`, `Hủy gó...`).
-  - Đã lược bỏ nút `Chi tiết` trên dòng thao tác theo yêu cầu người dùng, giữ lại 3 nút hành động chính: `Sửa`, `Bảo lưu`, `Hủy gói`.
-  - Khóa cứng độ rộng cột Thao Tác thành **220px** (`setColumnWidth(6, 220)` với `QHeaderView.ResizeMode.Fixed`).
+  - Đã lược bỏ nút `Chi tiết` trên dòng thao tác theo yêu cầu người dùng, giữ lại 4 nút hành động chính theo UC2.3: `Gia hạn / Nâng cấp` (`actionVariant="success"`), `Sửa`, `Bảo lưu`, `Hủy gói`.
+  - Khóa cứng độ rộng cột Thao Tác thành **335px** (`setColumnWidth(6, 335)` với `QHeaderView.ResizeMode.Fixed`) để chứa đủ 4 nút mà không bị cắt chữ.
+  - Bổ sung kiểm tra điều kiện hợp lệ UC2.3 (luồng thay thế 2.1) trước khi mở `RenewUpgradeDialog`: nếu hội viên bị tạm khóa, chưa có gói, đang bảo lưu hoặc đã hủy gói thì hiển thị cảnh báo `QMessageBox.warning` hướng dẫn dùng `+ Đăng Ký Hội Viên Mới`.
   - Bổ sung sự kiện double-click trên dòng bảng (`self.table.cellDoubleClicked`) để người quản trị vẫn có thể mở modal `MemberDetailDialog` (xem mã QR thẻ tập, hạn sử dụng, chỉ số cơ thể) một cách trực quan, tiện lợi.
 
 ### 2.2. Phân Hệ Quản Lý Nhân Sự & Cài Đặt Hệ Thống (`SettingsPage`)

@@ -8,7 +8,13 @@ from datetime import date, timedelta
 from unittest.mock import MagicMock
 
 import pytest
-from constants import PaymentMethod, RoleID, SubscriptionStatus
+from constants import (
+    PaymentMethod,
+    RoleID,
+    SubscriptionStatus,
+    TransactionType,
+    UserStatus,
+)
 from exceptions import (
     DuplicateUserException,
     PackageNotFoundException,
@@ -621,3 +627,281 @@ def test_cancel_subscription_already_cancelled_rejected(mock_dependencies):
 
     assert exc_info.value.field_name == "subscription_id"
     sub_repo.cancel_with_cursor.assert_not_called()
+
+
+def test_renew_active_subscription_extends_from_end_date(mock_dependencies):
+    service = mock_dependencies["service"]
+    user_repo = mock_dependencies["user_repo"]
+    sub_repo = mock_dependencies["sub_repo"]
+    invoice_repo = mock_dependencies["invoice_repo"]
+    noti_repo = mock_dependencies["noti_repo"]
+    cursor = mock_dependencies["cursor"]
+
+    today = date(2026, 11, 29)
+    current_end = date(2026, 12, 10)
+    user_repo.find_by_username.return_value = _sample_user()
+    sub_repo.get_by_id.return_value = _sample_subscription(
+        status=SubscriptionStatus.ACTIVE.value,
+        end_date=current_end,
+    )
+    sub_repo.renew_or_upgrade_with_cursor.return_value = True
+
+    quote = service.calculate_renew_or_upgrade_quote(
+        subscription_id="SUB001",
+        mode="RENEW",
+        months=2,
+        today=today,
+    )
+    assert quote["amount"] == 1000000
+    assert quote["new_end_date"] == current_end + timedelta(days=60)
+    assert quote["transaction_type"] == TransactionType.RENEWAL.value
+
+    result = service.renew_or_upgrade_subscription(
+        subscription_id="SUB001",
+        mode="RENEW",
+        payment_method=PaymentMethod.CASH.value,
+        months=2,
+        today=today,
+    )
+
+    assert result["success"] is True
+    assert result["new_end_date"] == current_end + timedelta(days=60)
+    assert result["invoice"].transaction_type == TransactionType.RENEWAL.value
+    assert result["invoice"].total_amount == 1000000.0
+    sub_repo.renew_or_upgrade_with_cursor.assert_called_once_with(
+        cursor,
+        "SUB001",
+        "PLAN_TEST",
+        date(2026, 11, 1),
+        current_end + timedelta(days=60),
+        30,
+        2,
+        SubscriptionStatus.ACTIVE.value,
+    )
+    invoice_repo.create_with_cursor.assert_called_once()
+    noti_repo.create_with_cursor.assert_called_once()
+    assert "Gia hạn" in result["notification"].title
+
+
+def test_renew_expired_subscription_extends_from_today_and_reactivates(
+    mock_dependencies,
+):
+    service = mock_dependencies["service"]
+    user_repo = mock_dependencies["user_repo"]
+    sub_repo = mock_dependencies["sub_repo"]
+    cursor = mock_dependencies["cursor"]
+
+    today = date(2026, 11, 29)
+    user_repo.find_by_username.return_value = _sample_user()
+    sub_repo.get_by_id.return_value = _sample_subscription(
+        status=SubscriptionStatus.EXPIRED.value,
+        end_date=date(2026, 11, 15),
+    )
+    sub_repo.renew_or_upgrade_with_cursor.return_value = True
+
+    result = service.renew_or_upgrade_subscription(
+        subscription_id="SUB001",
+        mode="RENEW",
+        payment_method=PaymentMethod.VIETQR.value,
+        months=1,
+        today=today,
+    )
+
+    expected_end = today + timedelta(days=30)
+    assert result["new_end_date"] == expected_end
+    sub_repo.renew_or_upgrade_with_cursor.assert_called_once_with(
+        cursor,
+        "SUB001",
+        "PLAN_TEST",
+        date(2026, 11, 1),
+        expected_end,
+        20,
+        2,
+        SubscriptionStatus.ACTIVE.value,
+    )
+
+
+def test_upgrade_subscription_deducts_prorated_unused_value(
+    mock_dependencies,
+):
+    service = mock_dependencies["service"]
+    user_repo = mock_dependencies["user_repo"]
+    plan_repo = mock_dependencies["plan_repo"]
+    sub_repo = mock_dependencies["sub_repo"]
+    invoice_repo = mock_dependencies["invoice_repo"]
+    noti_repo = mock_dependencies["noti_repo"]
+    cursor = mock_dependencies["cursor"]
+
+    today = date(2026, 11, 29)
+    current_plan = PackagePlan(
+        plan_id="PLAN_BASIC",
+        name="Gói Cơ Bản",
+        duration_days=30,
+        price=600000.0,
+        max_check_in_sessions=15,
+        is_pt_included=0,
+        is_active=1,
+    )
+    vip_plan = PackagePlan(
+        plan_id="PLAN_VIP",
+        name="Gói VIP",
+        duration_days=90,
+        price=1500000.0,
+        max_check_in_sessions=None,
+        is_pt_included=1,
+        total_pt_sessions=6,
+        is_active=1,
+    )
+
+    def _get_plan(pid):
+        if pid == "PLAN_BASIC":
+            return current_plan
+        if pid == "PLAN_VIP":
+            return vip_plan
+        return None
+
+    plan_repo.get_by_id.side_effect = _get_plan
+    user_repo.find_by_username.return_value = _sample_user()
+    sub = _sample_subscription(
+        status=SubscriptionStatus.ACTIVE.value,
+        end_date=today + timedelta(days=15),
+    )
+    sub.plan_id = "PLAN_BASIC"
+    sub_repo.get_by_id.return_value = sub
+    sub_repo.renew_or_upgrade_with_cursor.return_value = True
+
+    quote = service.calculate_renew_or_upgrade_quote(
+        subscription_id="SUB001",
+        mode="UPGRADE",
+        new_plan_id="PLAN_VIP",
+        today=today,
+    )
+    assert quote["unused_value"] == 300000
+    assert quote["amount"] == 1200000
+    assert quote["transaction_type"] == TransactionType.UPGRADE.value
+
+    result = service.renew_or_upgrade_subscription(
+        subscription_id="SUB001",
+        mode="UPGRADE",
+        payment_method=PaymentMethod.CASH.value,
+        new_plan_id="PLAN_VIP",
+        today=today,
+    )
+
+    assert result["amount"] == 1200000
+    assert result["invoice"].transaction_type == TransactionType.UPGRADE.value
+    assert result["invoice"].total_amount == 1200000.0
+    assert "Nâng cấp" in result["notification"].title
+    sub_repo.renew_or_upgrade_with_cursor.assert_called_once_with(
+        cursor,
+        "SUB001",
+        "PLAN_VIP",
+        today,
+        today + timedelta(days=90),
+        None,
+        6,
+        SubscriptionStatus.ACTIVE.value,
+    )
+    invoice_repo.create_with_cursor.assert_called_once()
+    noti_repo.create_with_cursor.assert_called_once()
+
+
+def test_renew_upgrade_rejects_frozen_cancelled_and_locked_user(
+    mock_dependencies,
+):
+    service = mock_dependencies["service"]
+    user_repo = mock_dependencies["user_repo"]
+    sub_repo = mock_dependencies["sub_repo"]
+
+    # Frozen subscription
+    user_repo.find_by_username.return_value = _sample_user()
+    sub_repo.get_by_id.return_value = _sample_subscription(
+        status=SubscriptionStatus.FROZEN.value
+    )
+    with pytest.raises(ValidationException, match="bảo lưu"):
+        service.calculate_renew_or_upgrade_quote("SUB001", "RENEW", months=1)
+
+    # Cancelled subscription
+    sub_repo.get_by_id.return_value = _sample_subscription(
+        status=SubscriptionStatus.CANCELLED.value
+    )
+    with pytest.raises(ValidationException, match="hủy"):
+        service.calculate_renew_or_upgrade_quote("SUB001", "RENEW", months=1)
+
+    # Locked user
+    locked = _sample_user()
+    locked.status = UserStatus.LOCKED.value
+    user_repo.find_by_username.return_value = locked
+    sub_repo.get_by_id.return_value = _sample_subscription(
+        status=SubscriptionStatus.ACTIVE.value
+    )
+    with pytest.raises(ValidationException, match="khóa"):
+        service.calculate_renew_or_upgrade_quote("SUB001", "RENEW", months=1)
+
+
+def test_renew_rejects_inactive_plan_and_over_3_years_limit(
+    mock_dependencies,
+):
+    service = mock_dependencies["service"]
+    user_repo = mock_dependencies["user_repo"]
+    plan_repo = mock_dependencies["plan_repo"]
+    sub_repo = mock_dependencies["sub_repo"]
+
+    today = date(2026, 11, 29)
+    user_repo.find_by_username.return_value = _sample_user()
+    sub_repo.get_by_id.return_value = _sample_subscription(
+        status=SubscriptionStatus.ACTIVE.value,
+        end_date=today + timedelta(days=900),
+    )
+
+    # Inactive plan on renew
+    inactive_plan = PackagePlan(
+        plan_id="PLAN_TEST",
+        name="Gói Cũ",
+        duration_days=30,
+        price=500000.0,
+        is_active=0,
+    )
+    plan_repo.get_by_id.return_value = inactive_plan
+    with pytest.raises(ValidationException, match="ngừng kinh doanh"):
+        service.calculate_renew_or_upgrade_quote(
+            "SUB001", "RENEW", months=1, today=today
+        )
+
+    # Active plan but exceeds 3-year max expiry limit
+    plan_repo.get_by_id.return_value = mock_dependencies["plan"]
+    with pytest.raises(ValidationException, match="3 năm"):
+        service.calculate_renew_or_upgrade_quote(
+            "SUB001", "RENEW", months=12, today=today
+        )
+
+
+def test_upgrade_rejects_same_or_cheaper_plan(mock_dependencies):
+    service = mock_dependencies["service"]
+    user_repo = mock_dependencies["user_repo"]
+    plan_repo = mock_dependencies["plan_repo"]
+    sub_repo = mock_dependencies["sub_repo"]
+
+    current_plan = mock_dependencies["plan"]  # price=500000
+    cheaper_plan = PackagePlan(
+        plan_id="PLAN_CHEAP",
+        name="Gói Rẻ",
+        duration_days=15,
+        price=300000.0,
+        is_active=1,
+    )
+    plan_repo.get_by_id.side_effect = (
+        lambda pid: current_plan if pid == "PLAN_TEST" else cheaper_plan
+    )
+    user_repo.find_by_username.return_value = _sample_user()
+    sub_repo.get_by_id.return_value = _sample_subscription()
+
+    with pytest.raises(ValidationException, match="giá cao hơn"):
+        service.calculate_renew_or_upgrade_quote(
+            "SUB001", "UPGRADE", new_plan_id="PLAN_TEST"
+        )
+
+    with pytest.raises(ValidationException, match="giá cao hơn"):
+        service.calculate_renew_or_upgrade_quote(
+            "SUB001", "UPGRADE", new_plan_id="PLAN_CHEAP"
+        )

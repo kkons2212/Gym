@@ -39,6 +39,7 @@ class TransactionType(str, Enum):
     """Type of transaction represented by an Invoice."""
     NEW_REGISTRATION = "NEW_REGISTRATION"
     RENEWAL = "RENEWAL"
+    UPGRADE = "UPGRADE"
 
 
 class CheckInStatus(str, Enum):

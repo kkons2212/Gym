@@ -535,6 +535,324 @@ class MemberService:
             "status": SubscriptionStatus.CANCELLED.value,
         }
 
+    def calculate_renew_or_upgrade_quote(
+        self,
+        subscription_id: str,
+        mode: str,
+        months: int = 1,
+        new_plan_id: Optional[str] = None,
+        today: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """Compute quote, dates, and sessions for renewing or upgrading."""
+        ref_today = today or date.today()
+        sub = self.sub_repo.get_by_id(subscription_id)
+        if not sub:
+            raise ValidationException(
+                "Không tìm thấy gói tập của hội viên. "
+                "Vui lòng chuyển sang đăng ký gói mới.",
+                "subscription_id",
+            )
+
+        user = self.user_repo.find_by_username(sub.username)
+        if not user or user.status != UserStatus.ACTIVE.value:
+            raise ValidationException(
+                "Tài khoản hội viên đang bị khóa hoặc không hoạt động.",
+                "username",
+            )
+
+        if sub.status == SubscriptionStatus.FROZEN.value:
+            raise ValidationException(
+                "Thẻ đang trong thời gian bảo lưu. "
+                "Không thể gia hạn/nâng cấp lúc này.",
+                "subscription_id",
+            )
+        if sub.status == SubscriptionStatus.CANCELLED.value:
+            raise ValidationException(
+                "Gói tập đã bị hủy, không đủ điều kiện gia hạn/nâng cấp. "
+                "Vui lòng chuyển sang đăng ký gói mới.",
+                "subscription_id",
+            )
+        if sub.status not in (
+            SubscriptionStatus.ACTIVE.value,
+            SubscriptionStatus.EXPIRED.value,
+        ):
+            raise ValidationException(
+                "Trạng thái thẻ không hợp lệ. Vui lòng đăng ký gói mới.",
+                "subscription_id",
+            )
+
+        current_plan = self.plan_repo.get_by_id(sub.plan_id)
+        if not current_plan:
+            raise PackageNotFoundException(sub.plan_id)
+
+        norm_mode = (mode or "").strip().upper()
+        if norm_mode not in ("RENEW", "UPGRADE"):
+            raise ValidationException(
+                "Hình thức không hợp lệ (chọn RENEW hoặc UPGRADE).",
+                "mode",
+            )
+
+        if norm_mode == "RENEW":
+            if not current_plan.is_available():
+                raise ValidationException(
+                    "Gói tập hiện tại đã ngừng kinh doanh, không hỗ trợ "
+                    "gia hạn. Vui lòng chọn nâng cấp hoặc đăng ký gói mới.",
+                    "plan_id",
+                )
+            if (
+                not isinstance(months, int)
+                or isinstance(months, bool)
+                or not (1 <= months <= 24)
+            ):
+                raise ValidationException(
+                    "Số tháng gia hạn phải từ 1 đến 24 tháng.", "months"
+                )
+            added_days = months * 30
+            base_date = (
+                sub.end_date
+                if (sub.end_date and sub.end_date >= ref_today)
+                else ref_today
+            )
+            new_end_date = base_date + timedelta(days=added_days)
+            if new_end_date > ref_today + timedelta(days=365 * 3):
+                raise ValidationException(
+                    "Thời hạn sau gia hạn vượt quá giới hạn tối đa (3 năm). "
+                    "Vui lòng đăng ký gói mới sau khi hết hạn.",
+                    "months",
+                )
+            duration = (
+                current_plan.duration_days
+                if current_plan.duration_days > 0
+                else 30
+            )
+            amount = int(
+                round(float(current_plan.price) * added_days / duration)
+            )
+            new_start_date = sub.start_date or ref_today
+            if (
+                current_plan.max_check_in_sessions is not None
+                and current_plan.max_check_in_sessions > 0
+            ):
+                added_checkins = max(
+                    1,
+                    round(
+                        current_plan.max_check_in_sessions
+                        * added_days
+                        / duration
+                    ),
+                )
+                new_checkins: Optional[int] = (
+                    sub.remaining_check_in_sessions or 0
+                ) + added_checkins
+            else:
+                new_checkins = sub.remaining_check_in_sessions
+
+            if (
+                current_plan.is_pt_included
+                and current_plan.total_pt_sessions > 0
+            ):
+                added_pts = max(
+                    1,
+                    round(
+                        current_plan.total_pt_sessions
+                        * added_days
+                        / duration
+                    ),
+                )
+                new_pts = (sub.remaining_pt_sessions or 0) + added_pts
+            else:
+                new_pts = sub.remaining_pt_sessions or 0
+
+            return {
+                "mode": "RENEW",
+                "transaction_type": TransactionType.RENEWAL.value,
+                "target_plan": current_plan,
+                "current_plan": current_plan,
+                "amount": amount,
+                "unused_value": 0,
+                "added_days": added_days,
+                "new_start_date": new_start_date,
+                "new_end_date": new_end_date,
+                "remaining_check_in_sessions": new_checkins,
+                "remaining_pt_sessions": new_pts,
+                "explanation": (
+                    f"Gia hạn {months} tháng ({added_days} ngày) "
+                    f"gói {current_plan.name}"
+                ),
+            }
+
+        new_plan = self.plan_repo.get_by_id(new_plan_id or "")
+        if not new_plan or not new_plan.is_available():
+            raise PackageNotFoundException(new_plan_id or "")
+        if (
+            new_plan.plan_id == current_plan.plan_id
+            or float(new_plan.price) <= float(current_plan.price)
+        ):
+            raise ValidationException(
+                "Vui lòng chọn gói tập mới có mức giá cao hơn "
+                "gói hiện tại để nâng cấp.",
+                "new_plan_id",
+            )
+
+        duration = (
+            current_plan.duration_days
+            if current_plan.duration_days > 0
+            else 30
+        )
+        if sub.end_date and sub.end_date >= ref_today:
+            remaining_days = max(0, (sub.end_date - ref_today).days)
+            unused_value = int(
+                round(
+                    float(current_plan.price)
+                    * min(remaining_days, duration)
+                    / duration
+                )
+            )
+        else:
+            remaining_days = 0
+            unused_value = 0
+
+        amount = max(0, int(round(float(new_plan.price) - unused_value)))
+        new_start_date = ref_today
+        new_end_date = ref_today + timedelta(days=new_plan.duration_days)
+        new_checkins = new_plan.max_check_in_sessions
+        new_pts = (
+            new_plan.total_pt_sessions if new_plan.is_pt_included else 0
+        )
+
+        return {
+            "mode": "UPGRADE",
+            "transaction_type": TransactionType.UPGRADE.value,
+            "target_plan": new_plan,
+            "current_plan": current_plan,
+            "amount": amount,
+            "unused_value": unused_value,
+            "added_days": new_plan.duration_days,
+            "new_start_date": new_start_date,
+            "new_end_date": new_end_date,
+            "remaining_check_in_sessions": new_checkins,
+            "remaining_pt_sessions": new_pts,
+            "explanation": (
+                f"Giá gói mới ({int(new_plan.price):,} đ) - "
+                f"Giá trị còn lại ({unused_value:,} đ / "
+                f"{remaining_days} ngày)"
+            ),
+        }
+
+    def renew_or_upgrade_subscription(
+        self,
+        subscription_id: str,
+        mode: str,
+        payment_method: str = PaymentMethod.VIETQR.value,
+        months: int = 1,
+        new_plan_id: Optional[str] = None,
+        admin_id: Optional[str] = "ADMIN",
+        invoice_code: Optional[str] = None,
+        today: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """Renew or upgrade a subscription and record invoice & notice."""
+        clean_method = (payment_method or "").upper().strip()
+        if clean_method not in {
+            PaymentMethod.CASH.value,
+            PaymentMethod.VIETQR.value,
+        }:
+            raise ValidationException(
+                "Chỉ chấp nhận phương thức CASH hoặc VIETQR.",
+                "payment_method",
+            )
+
+        if invoice_code is not None:
+            invoice_code = invoice_code.strip()
+            if not invoice_code or len(invoice_code) > 255:
+                raise ValidationException(
+                    "Mã hóa đơn không hợp lệ.", "invoice_code"
+                )
+
+        quote = self.calculate_renew_or_upgrade_quote(
+            subscription_id,
+            mode,
+            months=months,
+            new_plan_id=new_plan_id,
+            today=today,
+        )
+        sub = self.sub_repo.get_by_id(subscription_id)
+        if not sub:
+            raise ValidationException(
+                "Không tìm thấy gói tập của hội viên.",
+                "subscription_id",
+            )
+
+        ref_today = today or date.today()
+        target_plan = quote["target_plan"]
+        inv_id = f"INV{uuid4().hex[:6].upper()}"
+        noti_id = f"NOT{uuid4().hex[:6].upper()}"
+        inv_code = invoice_code or self.generate_invoice_code()
+
+        new_invoice = Invoice(
+            invoice_id=inv_id,
+            invoice_code=inv_code,
+            transaction_type=quote["transaction_type"],
+            subtotal_amount=float(quote["amount"]),
+            total_amount=float(quote["amount"]),
+            payment_method=clean_method,
+            status=InvoiceStatus.PAID.value,
+            paid_at=ref_today,
+            username=sub.username,
+            subscription_id=subscription_id,
+            created_by_admin_id=admin_id,
+        )
+
+        end_str = self._format_date_vn(quote["new_end_date"])
+        is_renew = quote["mode"] == "RENEW"
+        noti_title = (
+            "Gia hạn gói tập thành công"
+            if is_renew
+            else "Nâng cấp gói tập thành công"
+        )
+        action_verb = "gia hạn" if is_renew else "nâng cấp"
+        new_noti = Notification(
+            notification_id=noti_id,
+            username=sub.username,
+            title=noti_title,
+            message=(
+                f"Gói tập của bạn đã được {action_verb} sang gói "
+                f"'{target_plan.name}'. Hạn sử dụng mới: {end_str}. "
+                f"Mã hóa đơn: {inv_code}."
+            ),
+            created_at=datetime.now(),
+        )
+
+        with self.db.transaction() as cursor:
+            updated = self.sub_repo.renew_or_upgrade_with_cursor(
+                cursor,
+                subscription_id,
+                target_plan.plan_id,
+                quote["new_start_date"],
+                quote["new_end_date"],
+                quote["remaining_check_in_sessions"],
+                quote["remaining_pt_sessions"],
+                SubscriptionStatus.ACTIVE.value,
+            )
+            if not updated:
+                raise ValidationException(
+                    "Không thể gia hạn/nâng cấp gói tập "
+                    "ở trạng thái hiện tại.",
+                    "subscription_id",
+                )
+            self.invoice_repo.create_with_cursor(cursor, new_invoice)
+            self.noti_repo.create_with_cursor(cursor, new_noti)
+
+        return {
+            "success": True,
+            "subscription_id": subscription_id,
+            "mode": quote["mode"],
+            "plan": target_plan,
+            "amount": quote["amount"],
+            "new_end_date": quote["new_end_date"],
+            "invoice": new_invoice,
+            "notification": new_noti,
+        }
+
     @staticmethod
     def _normalize_and_validate_phone(phone: str) -> str:
         """Normalize +84 prefix / separators and validate 10-digit VN phone."""
