@@ -42,6 +42,18 @@ class User(BaseModel):
         """Kiểm tra tài khoản có đang ở trạng thái hoạt động hay không."""
         return self.status == UserStatus.ACTIVE.value
 
+    def verify_password(self, password: str) -> bool:
+        """Kiểm tra mật khẩu khớp với password_hash (hỗ trợ cả plain text và SHA-256)."""
+        if not self.password_hash or not password:
+            return False
+        if self.password_hash == password:
+            return True
+        import hashlib
+        return (
+            self.password_hash.lower()
+            == hashlib.sha256(password.encode("utf-8")).hexdigest().lower()
+        )
+
     def validate_phone(self) -> str:
         """Chuẩn hóa và kiểm tra tính hợp lệ của số điện thoại Việt Nam."""
         if not self.phone:

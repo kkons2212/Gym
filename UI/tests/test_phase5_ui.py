@@ -873,3 +873,36 @@ def test_members_page_action_button_states_and_dialog_reload(monkeypatch):
     monkeypatch.setattr(members_page_module, "EditMemberDialog", _RejectedStub)
     page.open_edit_dialog(page._members[0])
     assert repo.calls == 4
+
+
+def test_pt_schedule_open_trainer_list_without_crash(monkeypatch):
+    """Verify open_trainer_list runs without KeyError when specialty is removed."""
+    from desktop_portal.views.pt_schedule_page import PtSchedulePage
+    from PyQt6.QtWidgets import QMessageBox
+
+    page = PtSchedulePage()
+    captured = {}
+
+    def fake_info(parent, title, msg):
+        captured["title"] = title
+        captured["msg"] = msg
+
+    monkeypatch.setattr(QMessageBox, "information", fake_info)
+    page.open_trainer_list()
+
+    assert captured.get("title") == "Danh Sách Huấn Luyện Viên"
+    assert "• Nguyễn Văn Hưng" in captured.get("msg", "")
+    assert "Chuyên môn" not in captured.get("msg", "")
+
+
+def test_pt_portal_profile_tab_no_mock_specialty_or_experience():
+    """Verify PT portal profile tab adheres to Profile.razor without mock specialty/experience."""
+    window = PtPortalWindow()
+    profile_tab = window.create_profile_tab()
+    # Find all QLabels in the tab
+    labels = [lbl.text() for lbl in profile_tab.findChildren(QLabel)]
+    assert not any("Chuyên môn huấn luyện" in text for text in labels)
+    assert not any("Kinh nghiệm & Bằng cấp" in text for text in labels)
+    assert any("Mã huấn luyện viên:" in text for text in labels)
+    assert any("Họ và tên HLV:" in text for text in labels)
+

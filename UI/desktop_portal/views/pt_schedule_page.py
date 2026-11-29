@@ -315,8 +315,9 @@ class PtSchedulePage(QWidget):
     def open_trainer_list(self) -> None:
         info_lines: List[str] = []
         for t in TRAINERS:
+            rating = t.get("rating", 5.0)
             info_lines.append(
-                f"• {t['name']} - Chuyên môn: {t['specialty']} ({t['rating']} ⭐)"
+                f"• {t['name']} ({rating} ⭐)"
             )
         msg_content = (
             "Danh sách HLV phụ trách tại trung tâm:\n\n"

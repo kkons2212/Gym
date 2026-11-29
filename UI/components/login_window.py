@@ -3,6 +3,7 @@ Reusable Login Window for Gym Management System.
 Faithfully styled per Desktop/Views/LoginPage.xaml and Web/Components/Pages/Login.razor.
 Dedicated for each independent role (Admin, Member, PT) without cross-portal jumping.
 """
+import logging
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QCheckBox, QFrame, QMessageBox
@@ -13,6 +14,12 @@ from styles.color_tokens import (
     ACCENT_PRIMARY
 )
 from mock_data import MEMBERS, TRAINERS
+from exceptions import DatabaseTransactionException
+from repositories.user_repository import UserRepository
+from repositories.subscription_repository import SubscriptionRepository
+from repositories.package_plan_repository import PackagePlanRepository
+
+logger = logging.getLogger(__name__)
 
 ROLE_CONFIGS = {
     "ADMIN": {
@@ -38,10 +45,20 @@ ROLE_CONFIGS = {
 class LoginWindow(QMainWindow):
     login_success = pyqtSignal(dict)
     
-    def __init__(self, role: str = "ADMIN", parent=None):
+    def __init__(
+        self,
+        role: str = "ADMIN",
+        parent=None,
+        user_repo=None,
+        subscription_repo=None,
+        package_repo=None,
+    ):
         super().__init__(parent)
         self.role = role.upper()
         self.cfg = ROLE_CONFIGS.get(self.role, ROLE_CONFIGS["ADMIN"])
+        self._user_repo = user_repo
+        self._subscription_repo = subscription_repo
+        self._package_repo = package_repo
         
         self.setWindowTitle(f"{self.cfg['title']} • Gym Management")
         self.setFixedSize(460, 500)
@@ -137,8 +154,104 @@ class LoginWindow(QMainWindow):
         user_data = {"username": username, "role": self.role}
         
         if self.role == "MEMBER":
-            found = next((m for m in MEMBERS if username.lower() in m["code"].lower() or username in m["phone"] or username.lower() in m["email"].lower()), None)
-            user_data["member"] = found or MEMBERS[0]
+            user_repo = self._user_repo or UserRepository()
+            sub_repo = self._subscription_repo or SubscriptionRepository()
+            pkg_repo = self._package_repo or PackagePlanRepository()
+
+            try:
+                # 1. Lookup strictly by username (User.username) via UserRepository
+                user = user_repo.find_by_username(username)
+                if not user:
+                    QMessageBox.warning(self, "Đăng Nhập Thất Bại", "Tên đăng nhập hoặc mật khẩu không chính xác!")
+                    return
+
+                # 2. Check user.status == 'ACTIVE'. If not, show 'Tài khoản đã bị tạm khóa'
+                if user.status != "ACTIVE":
+                    QMessageBox.warning(self, "Tài Khoản Bị Khóa", "Tài khoản đã bị tạm khóa")
+                    return
+
+                # 3. Authenticate password (direct comparison or SHA-256)
+                if not user_repo.authenticate(username, password):
+                    QMessageBox.warning(self, "Đăng Nhập Thất Bại", "Tên đăng nhập hoặc mật khẩu không chính xác!")
+                    return
+
+                # 4. Fetch active subscription
+                active_sub = sub_repo.find_active_by_username(user.username)
+                package_name = "Chưa có gói tập"
+                package_id = ""
+                if active_sub and active_sub.plan_id:
+                    package_id = active_sub.plan_id
+                    try:
+                        plan = pkg_repo.get_by_id(active_sub.plan_id)
+                        if plan and plan.name:
+                            package_name = plan.name
+                        else:
+                            package_name = active_sub.plan_id
+                    except Exception:
+                        package_name = active_sub.plan_id
+
+                pt_name = "Chưa phân công"
+                if active_sub and active_sub.assigned_pt_id:
+                    pt_name = active_sub.assigned_pt_id
+                    try:
+                        pt_user = user_repo.find_by_username(active_sub.assigned_pt_id)
+                        if pt_user and pt_user.full_name:
+                            pt_name = pt_user.full_name
+                    except Exception:
+                        pass
+
+                sessions_left = 0
+                if active_sub:
+                    if active_sub.remaining_pt_sessions is not None:
+                        sessions_left = active_sub.remaining_pt_sessions
+                    elif active_sub.remaining_check_in_sessions is not None:
+                        sessions_left = active_sub.remaining_check_in_sessions
+
+                # 5. Construct member dict with code, name, phone, email, package_name, expiry_date, sessions_left, qr_code, etc.
+                member_dict = {
+                    "code": user.username,
+                    "name": user.full_name or user.username,
+                    "username": user.username,
+                    "phone": user.phone or "",
+                    "email": user.email or "",
+                    "status": "Đang hoạt động" if (active_sub and active_sub.status == "ACTIVE") else ("Đang hoạt động" if user.status == "ACTIVE" else "Tạm khóa"),
+                    "package_name": package_name,
+                    "package_id": package_id,
+                    "start_date": str(active_sub.start_date) if active_sub and active_sub.start_date else "--",
+                    "expiry_date": str(active_sub.end_date) if active_sub and active_sub.end_date else "--",
+                    "sessions_left": sessions_left,
+                    "remaining_checkins": active_sub.remaining_check_in_sessions if active_sub else 0,
+                    "remaining_pt": active_sub.remaining_pt_sessions if active_sub else 0,
+                    "pt_assigned": pt_name,
+                    "qr_code": active_sub.qr_code if active_sub and active_sub.qr_code else "",
+                    "subscription_id": active_sub.subscription_id if active_sub else "",
+                    "has_active_subscription": bool(active_sub and active_sub.status == "ACTIVE"),
+                    "weight": 70.0,
+                    "height": 175,
+                    "body_fat": 18.0,
+                    "muscle_mass": 32.0,
+                    "bmi": 22.9,
+                    "avatar": "Assets/Square150x150Logo.scale-200.png",
+                }
+                user_data["member"] = member_dict
+
+            except DatabaseTransactionException:
+                QMessageBox.critical(
+                    self,
+                    "Lỗi Kết Nối CSDL",
+                    "Không thể kết nối đến máy chủ CSDL. Vui lòng kiểm tra Docker hoặc MySQL server",
+                )
+                return
+            except Exception as err:
+                if "mysql" in type(err).__module__.lower() or "database" in type(err).__name__.lower():
+                    QMessageBox.critical(
+                        self,
+                        "Lỗi Kết Nối CSDL",
+                        "Không thể kết nối đến máy chủ CSDL. Vui lòng kiểm tra Docker hoặc MySQL server",
+                    )
+                    return
+                raise
+
         elif self.role == "PT":
             found = next((pt for pt in TRAINERS if username.lower() in pt["name"].lower() or username.lower() in pt["id"].lower()), None)
             user_data["pt"] = found or TRAINERS[0]

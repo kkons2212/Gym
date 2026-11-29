@@ -60,4 +60,11 @@ class DesktopMainWindow(QMainWindow):
         
     def switch_page(self, key: str):
         if key in self.pages:
-            self.stack.setCurrentWidget(self.pages[key])
+            page = self.pages[key]
+            self.stack.setCurrentWidget(page)
+            if hasattr(page, '_load_members'):
+                page._load_members()
+            elif hasattr(page, '_load_today_logs'):
+                page._load_today_logs()
+            elif hasattr(page, '_load_packages'):
+                page._load_packages()

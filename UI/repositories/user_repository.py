@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import List, Optional, Type
 
 from mysql.connector.cursor import MySQLCursor
@@ -49,6 +50,31 @@ class UserRepository(BaseRepository[User]):
             (username,),
         )
         return User.from_row(rows[0]) if rows else None
+
+    def authenticate(self, username: str, password: str) -> Optional[User]:
+        """Xác thực người dùng dựa trên username và password.
+
+        Hỗ trợ so sánh trực tiếp chuỗi mật khẩu (seeded) và chuỗi mã hóa băm SHA-256 hex.
+        Trả về thực thể User nếu xác thực thành công, ngược lại trả về None.
+        """
+        if not username or not password:
+            return None
+        user = self.find_by_username(username)
+        if not user:
+            return None
+        if hasattr(user, "verify_password") and callable(user.verify_password):
+            return user if user.verify_password(password) else None
+
+        if not user.password_hash:
+            return None
+        if user.password_hash == password:
+            return user
+        if (
+            user.password_hash.lower()
+            == hashlib.sha256(password.encode("utf-8")).hexdigest().lower()
+        ):
+            return user
+        return None
 
     def find_by_phone(self, phone: str) -> Optional[User]:
         """Find a user by phone number."""
