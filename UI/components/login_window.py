@@ -15,6 +15,7 @@ from styles.color_tokens import (
 )
 from mock_data import MEMBERS, TRAINERS
 from exceptions import DatabaseTransactionException
+from models.member_subscription import MemberSubscription
 from repositories.user_repository import UserRepository
 from repositories.subscription_repository import SubscriptionRepository
 from repositories.package_plan_repository import PackagePlanRepository
@@ -175,8 +176,23 @@ class LoginWindow(QMainWindow):
                     QMessageBox.warning(self, "Đăng Nhập Thất Bại", "Tên đăng nhập hoặc mật khẩu không chính xác!")
                     return
 
-                # 4. Fetch active subscription
+                # 4. Sync scheduled freezes & fetch subscription
+                if hasattr(sub_repo, "sync_scheduled_freezes"):
+                    try:
+                        sub_repo.sync_scheduled_freezes()
+                    except Exception:
+                        pass
+
                 active_sub = sub_repo.find_active_by_username(user.username)
+                if (
+                    not active_sub
+                    and hasattr(sub_repo, "find_latest_by_username")
+                ):
+                    candidate = sub_repo.find_latest_by_username(
+                        user.username
+                    )
+                    if isinstance(candidate, MemberSubscription):
+                        active_sub = candidate
                 package_name = "Chưa có gói tập"
                 package_id = ""
                 if active_sub and active_sub.plan_id:
@@ -207,14 +223,40 @@ class LoginWindow(QMainWindow):
                     elif active_sub.remaining_check_in_sessions is not None:
                         sessions_left = active_sub.remaining_check_in_sessions
 
-                # 5. Construct member dict with code, name, phone, email, package_name, expiry_date, sessions_left, qr_code, etc.
+                if user.status != "ACTIVE":
+                    member_status = "Tạm khóa"
+                elif active_sub and active_sub.status == "FROZEN":
+                    member_status = "Đang bảo lưu"
+                elif active_sub and active_sub.status == "EXPIRED":
+                    member_status = "Hết hạn"
+                elif active_sub and active_sub.status == "CANCELLED":
+                    member_status = "Đã hủy"
+                else:
+                    member_status = "Đang hoạt động"
+
+                sub_status = active_sub.status if active_sub else ""
+                freeze_start = (
+                    str(active_sub.freeze_start_date)
+                    if active_sub and active_sub.freeze_start_date
+                    else ""
+                )
+                freeze_end = (
+                    str(active_sub.freeze_end_date)
+                    if active_sub and active_sub.freeze_end_date
+                    else ""
+                )
+
+                # 5. Construct member dict
                 member_dict = {
                     "code": user.username,
                     "name": user.full_name or user.username,
                     "username": user.username,
                     "phone": user.phone or "",
                     "email": user.email or "",
-                    "status": "Đang hoạt động" if (active_sub and active_sub.status == "ACTIVE") else ("Đang hoạt động" if user.status == "ACTIVE" else "Tạm khóa"),
+                    "status": member_status,
+                    "subscription_status": sub_status,
+                    "freeze_start_date": freeze_start,
+                    "freeze_end_date": freeze_end,
                     "package_name": package_name,
                     "package_id": package_id,
                     "start_date": str(active_sub.start_date) if active_sub and active_sub.start_date else "--",
