@@ -79,3 +79,23 @@ class UserRepository(BaseRepository[User]):
             (RoleID.MEMBER.value, limit),
         )
         return [User.from_row(row) for row in rows]
+
+    def update_profile_with_cursor(
+        self,
+        cursor: MySQLCursor,
+        username: str,
+        full_name: str,
+        phone: str,
+        email: Optional[str],
+        gender: Optional[int],
+    ) -> bool:
+        """Update member profile fields inside the caller's transaction."""
+        query = (
+            "UPDATE `User` "
+            "SET `FullName` = %s, `Phone` = %s, `Email` = %s, `Gender` = %s "
+            "WHERE `UserName` = %s"
+        )
+        affected_rows = self.execute_with_cursor(
+            cursor, query, (full_name, phone, email, gender, username)
+        )
+        return affected_rows >= 0

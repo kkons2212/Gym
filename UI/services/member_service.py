@@ -95,21 +95,7 @@ class MemberService:
                 "Họ và tên hội viên không được để trống.", "full_name"
             )
 
-        phone = phone.strip() if phone else ""
-        if not phone:
-            raise ValidationException(
-                "Số điện thoại không được để trống.", "phone"
-            )
-
-        clean_phone = re.sub(r"[\s\-\.]", "", phone)
-        if clean_phone.startswith("+84"):
-            clean_phone = "0" + clean_phone[3:]
-        if not re.match(r"^0\d{9}$", clean_phone):
-            raise ValidationException(
-                f"Số điện thoại '{phone}' không hợp lệ. "
-                "Bắt buộc phải là 10 chữ số tại Việt Nam.",
-                "phone",
-            )
+        clean_phone = self._normalize_and_validate_phone(phone)
 
         if username:
             clean_user = username.strip()
@@ -131,13 +117,7 @@ class MemberService:
                 "Mật khẩu đăng nhập phải có ít nhất 6 ký tự.", "password"
             )
 
-        if email:
-            email = email.strip()
-            if not re.match(r"^[\w\.-]+@[\w\.-]+\.\w+$", email):
-                raise ValidationException(
-                    f"Địa chỉ email '{email}' không đúng định dạng.",
-                    "email",
-                )
+        email = self._validate_optional_email(email)
 
         payment_method = payment_method.upper().strip()
         if payment_method not in {
@@ -319,6 +299,280 @@ class MemberService:
             "notification": new_noti,
             "qr_code": qr_token,
         }
+
+    def sync_due_freezes(self, as_of_date: Optional[date] = None) -> int:
+        """Activate due scheduled freezes and auto-unfreeze expired ones."""
+        if not hasattr(self.sub_repo, "sync_scheduled_freezes"):
+            return 0
+        reopened = self.sub_repo.sync_scheduled_freezes(
+            as_of_date or date.today()
+        )
+        if not reopened:
+            return 0
+
+        with self.db.transaction() as cursor:
+            for item in reopened:
+                freeze_end_str = self._format_date_vn(
+                    item.get("freeze_end_date")
+                )
+                end_date_str = self._format_date_vn(item.get("end_date"))
+                noti = Notification(
+                    notification_id=f"NOT{uuid4().hex[:6].upper()}",
+                    username=item["username"],
+                    title="Gói tập đã tự động mở lại",
+                    message=(
+                        "Gói tập của bạn đã tự động mở lại từ ngày "
+                        f"{freeze_end_str}. Hạn sử dụng mới: {end_date_str}."
+                    ),
+                    created_at=datetime.now(),
+                )
+                self.noti_repo.create_with_cursor(cursor, noti)
+        return len(reopened)
+
+    def update_member_profile(
+        self,
+        username: str,
+        full_name: str,
+        phone: str,
+        email: Optional[str] = None,
+        gender: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Update member full name, phone, email, and gender atomically."""
+        clean_username = username.strip() if username else ""
+        if not clean_username or not self.user_repo.find_by_username(
+            clean_username
+        ):
+            raise ValidationException("Không tìm thấy hội viên.", "username")
+
+        clean_name = full_name.strip() if full_name else ""
+        if not clean_name:
+            raise ValidationException(
+                "Họ và tên hội viên không được để trống.", "full_name"
+            )
+        if len(clean_name) > 50:
+            raise ValidationException(
+                "Họ và tên hội viên không được vượt quá 50 ký tự.",
+                "full_name",
+            )
+
+        clean_phone = self._normalize_and_validate_phone(phone)
+        existing = self.user_repo.find_by_phone(clean_phone)
+        if existing and existing.username != clean_username:
+            raise DuplicateUserException("Số điện thoại", clean_phone)
+
+        clean_email = self._validate_optional_email(email)
+
+        with self.db.transaction() as cursor:
+            self.user_repo.update_profile_with_cursor(
+                cursor,
+                clean_username,
+                clean_name,
+                clean_phone,
+                clean_email,
+                gender,
+            )
+
+        return {
+            "success": True,
+            "username": clean_username,
+            "full_name": clean_name,
+            "phone": clean_phone,
+            "email": clean_email,
+            "gender": gender,
+        }
+
+    def freeze_subscription(
+        self,
+        subscription_id: str,
+        freeze_start_date: date,
+        freeze_end_date: date,
+        reason: str,
+        today: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """Freeze or schedule freeze for an active member subscription."""
+        ref_today = today or date.today()
+        sub = self.sub_repo.get_by_id(subscription_id)
+        if not sub:
+            raise ValidationException(
+                "Không tìm thấy gói đăng ký.", "subscription_id"
+            )
+        if sub.status != SubscriptionStatus.ACTIVE.value:
+            raise ValidationException(
+                "Chỉ có thể bảo lưu gói tập đang hoạt động.",
+                "subscription_id",
+            )
+        if (
+            sub.freeze_start_date is not None
+            and sub.freeze_end_date is not None
+        ):
+            raise ValidationException(
+                "Gói tập này đã có lịch bảo lưu.", "subscription_id"
+            )
+
+        if freeze_start_date < ref_today:
+            raise ValidationException(
+                "Ngày bắt đầu nghỉ không được nằm trong quá khứ.",
+                "freeze_start_date",
+            )
+        if freeze_end_date <= freeze_start_date:
+            raise ValidationException(
+                "Ngày tập lại phải sau ngày bắt đầu nghỉ ít nhất 1 ngày.",
+                "freeze_end_date",
+            )
+
+        clean_reason = (reason or "").strip()
+        if len(clean_reason) < 3:
+            raise ValidationException(
+                "Vui lòng nhập lý do bảo lưu gói tập (tối thiểu 3 ký tự).",
+                "reason",
+            )
+
+        days_frozen = (freeze_end_date - freeze_start_date).days
+        new_end_date = (
+            sub.end_date + timedelta(days=days_frozen)
+            if sub.end_date
+            else None
+        )
+        new_status = (
+            SubscriptionStatus.FROZEN.value
+            if freeze_start_date <= ref_today
+            else SubscriptionStatus.ACTIVE.value
+        )
+
+        start_str = freeze_start_date.strftime("%d/%m/%Y")
+        end_str = freeze_end_date.strftime("%d/%m/%Y")
+        new_end_str = (
+            new_end_date.strftime("%d/%m/%Y") if new_end_date else "—"
+        )
+
+        with self.db.transaction() as cursor:
+            updated = self.sub_repo.freeze_with_cursor(
+                cursor,
+                subscription_id,
+                freeze_start_date,
+                freeze_end_date,
+                new_end_date,
+                new_status,
+            )
+            if not updated:
+                raise ValidationException(
+                    "Không thể bảo lưu gói tập ở trạng thái hiện tại.",
+                    "subscription_id",
+                )
+            noti = Notification(
+                notification_id=f"NOT{uuid4().hex[:6].upper()}",
+                username=sub.username,
+                title="Gói tập đã được đăng ký bảo lưu",
+                message=(
+                    f"Gói tập {subscription_id} đã được đăng ký bảo lưu "
+                    f"từ {start_str} đến {end_str} ({days_frozen} ngày). "
+                    f"Tự động mở lại vào ngày {end_str}. "
+                    f"Hạn mới: {new_end_str}. Lý do: {clean_reason}."
+                ),
+                created_at=datetime.now(),
+            )
+            self.noti_repo.create_with_cursor(cursor, noti)
+
+        return {
+            "success": True,
+            "subscription_id": subscription_id,
+            "status": new_status,
+            "days_frozen": days_frozen,
+            "freeze_start_date": freeze_start_date,
+            "freeze_end_date": freeze_end_date,
+            "new_end_date": new_end_date,
+        }
+
+    def cancel_subscription(
+        self, subscription_id: str, reason: str
+    ) -> Dict[str, Any]:
+        """Cancel an active or frozen subscription while keeping User."""
+        sub = self.sub_repo.get_by_id(subscription_id)
+        if not sub:
+            raise ValidationException(
+                "Không tìm thấy gói đăng ký.", "subscription_id"
+            )
+        if sub.status not in (
+            SubscriptionStatus.ACTIVE.value,
+            SubscriptionStatus.FROZEN.value,
+        ):
+            raise ValidationException(
+                "Chỉ có thể hủy gói tập đang hoạt động hoặc đang bảo lưu.",
+                "subscription_id",
+            )
+
+        clean_reason = (reason or "").strip()
+        if len(clean_reason) < 10:
+            raise ValidationException(
+                "Vui lòng nhập lý do hủy gói (tối thiểu 10 ký tự).",
+                "reason",
+            )
+
+        with self.db.transaction() as cursor:
+            updated = self.sub_repo.cancel_with_cursor(
+                cursor, subscription_id
+            )
+            if not updated:
+                raise ValidationException(
+                    "Không thể hủy gói tập ở trạng thái hiện tại.",
+                    "subscription_id",
+                )
+            noti = Notification(
+                notification_id=f"NOT{uuid4().hex[:6].upper()}",
+                username=sub.username,
+                title="Gói tập đã bị hủy",
+                message=(
+                    f"Gói tập {subscription_id} đã bị hủy. "
+                    f"Lý do: {clean_reason}."
+                ),
+                created_at=datetime.now(),
+            )
+            self.noti_repo.create_with_cursor(cursor, noti)
+
+        return {
+            "success": True,
+            "subscription_id": subscription_id,
+            "status": SubscriptionStatus.CANCELLED.value,
+        }
+
+    @staticmethod
+    def _normalize_and_validate_phone(phone: str) -> str:
+        """Normalize +84 prefix / separators and validate 10-digit VN phone."""
+        raw_phone = phone.strip() if phone else ""
+        if not raw_phone:
+            raise ValidationException(
+                "Số điện thoại không được để trống.", "phone"
+            )
+        clean_phone = re.sub(r"[\s\-\.]", "", raw_phone)
+        if clean_phone.startswith("+84"):
+            clean_phone = "0" + clean_phone[3:]
+        if not re.match(r"^0\d{9}$", clean_phone):
+            raise ValidationException(
+                f"Số điện thoại '{raw_phone}' không hợp lệ. "
+                "Bắt buộc phải là 10 chữ số tại Việt Nam.",
+                "phone",
+            )
+        return clean_phone
+
+    @staticmethod
+    def _validate_optional_email(email: Optional[str]) -> Optional[str]:
+        """Strip and validate optional email; empty returns None."""
+        clean_email = email.strip() if email else ""
+        if not clean_email:
+            return None
+        if not re.match(r"^[\w\.-]+@[\w\.-]+\.\w+$", clean_email):
+            raise ValidationException(
+                f"Địa chỉ email '{clean_email}' không đúng định dạng.",
+                "email",
+            )
+        return clean_email
+
+    @staticmethod
+    def _format_date_vn(value: Any) -> str:
+        """Format date-like values to dd/mm/YYYY for notifications."""
+        if hasattr(value, "strftime"):
+            return value.strftime("%d/%m/%Y")
+        return str(value) if value else "—"
 
     @staticmethod
     def generate_invoice_code() -> str:

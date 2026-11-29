@@ -1,6 +1,6 @@
 """Unit tests for CheckInService using Mock Repositories (AAA Pattern).
 
-Tests check-in access control rules in complete isolation from the physical database.
+Tests check-in access control rules in complete isolation from the database.
 """
 
 from contextlib import contextmanager
@@ -48,6 +48,7 @@ def mock_checkin_deps():
     service.db = mock_db
 
     sub_repo.decrement_sessions_with_cursor.return_value = True
+    sub_repo.find_latest_by_username.return_value = None
 
     sample_user = User(
         username="HV123456",
@@ -274,3 +275,140 @@ def test_checkin_denied_when_user_locked(mock_checkin_deps):
     created_log = check_in_repo.create_with_cursor.call_args[0][1]
     assert created_log.status == CheckInStatus.DENIED.value
     assert created_log.denial_reason == DenialReason.USER_LOCKED.value
+
+
+def test_checkin_denied_when_frozen_with_date_message(mock_checkin_deps):
+    service = mock_checkin_deps["service"]
+    sub_repo = mock_checkin_deps["sub_repo"]
+    user_repo = mock_checkin_deps["user_repo"]
+    check_in_repo = mock_checkin_deps["check_in_repo"]
+    sub = mock_checkin_deps["sub"]
+    user = mock_checkin_deps["user"]
+
+    sub.status = SubscriptionStatus.FROZEN.value
+    sub.freeze_start_date = date(2026, 11, 25)
+    sub.freeze_end_date = date(2026, 12, 5)
+    sub_repo.find_by_qrcode.return_value = sub
+    user_repo.find_by_username.return_value = user
+
+    with pytest.raises(CheckInDeniedException) as exc_info:
+        service.process_checkin(
+            key="GYM-QR-HV123456-TOKEN123",
+            check_date=date(2026, 11, 29),
+        )
+
+    assert (
+        "Thẻ hội viên đang bảo lưu đến ngày 05/12/2026."
+        in str(exc_info.value)
+    )
+    check_in_repo.create_with_cursor.assert_called_once()
+    created_log = check_in_repo.create_with_cursor.call_args[0][1]
+    assert created_log.status == CheckInStatus.DENIED.value
+    assert (
+        created_log.denial_reason
+        == "Thẻ hội viên đang bảo lưu đến ngày 05/12/2026."
+    )
+
+
+def test_process_checkin_invokes_sync_scheduled_freezes(mock_checkin_deps):
+    service = mock_checkin_deps["service"]
+    sub_repo = mock_checkin_deps["sub_repo"]
+    user_repo = mock_checkin_deps["user_repo"]
+    sub = mock_checkin_deps["sub"]
+    user = mock_checkin_deps["user"]
+    target_date = date(2026, 11, 29)
+
+    sub_repo.find_by_qrcode.return_value = sub
+    user_repo.find_by_username.return_value = user
+
+    result = service.process_checkin(
+        key="GYM-QR-HV123456-TOKEN123",
+        check_date=target_date,
+    )
+
+    assert result["success"] is True
+    sub_repo.sync_scheduled_freezes.assert_called_once_with(target_date)
+
+
+def test_checkin_manual_denied_when_frozen_subscription(mock_checkin_deps):
+    service = mock_checkin_deps["service"]
+    sub_repo = mock_checkin_deps["sub_repo"]
+    user_repo = mock_checkin_deps["user_repo"]
+    check_in_repo = mock_checkin_deps["check_in_repo"]
+    sub = mock_checkin_deps["sub"]
+    user = mock_checkin_deps["user"]
+    plan = mock_checkin_deps["plan"]
+
+    sub.status = SubscriptionStatus.FROZEN.value
+    sub.freeze_start_date = date(2026, 11, 25)
+    sub.freeze_end_date = date(2026, 12, 5)
+    user_repo.find_by_phone_or_username.return_value = user
+    sub_repo.find_active_by_username.return_value = None
+    sub_repo.find_latest_by_username.return_value = sub
+
+    with pytest.raises(CheckInDeniedException) as exc_info:
+        service.process_checkin(
+            key="0911223344",
+            method=CheckInMethod.MANUAL.value,
+            check_date=date(2026, 11, 29),
+        )
+
+    exc = exc_info.value
+    assert exc.denial_code == "FROZEN"
+    assert exc.member_info == {
+        "username": user.username,
+        "full_name": user.full_name,
+        "plan_name": plan.name,
+        "end_date": sub.end_date,
+        "freeze_start_date": sub.freeze_start_date,
+        "freeze_end_date": sub.freeze_end_date,
+        "status": SubscriptionStatus.FROZEN.value,
+    }
+    sub_repo.find_latest_by_username.assert_called_once_with(user.username)
+    check_in_repo.create_with_cursor.assert_called_once()
+    created_log = check_in_repo.create_with_cursor.call_args[0][1]
+    assert created_log.status == CheckInStatus.DENIED.value
+    assert (
+        created_log.denial_reason
+        == "Thẻ hội viên đang bảo lưu đến ngày 05/12/2026."
+    )
+
+
+def test_checkin_manual_denied_when_expired_subscription(mock_checkin_deps):
+    service = mock_checkin_deps["service"]
+    sub_repo = mock_checkin_deps["sub_repo"]
+    user_repo = mock_checkin_deps["user_repo"]
+    check_in_repo = mock_checkin_deps["check_in_repo"]
+    sub = mock_checkin_deps["sub"]
+    user = mock_checkin_deps["user"]
+    plan = mock_checkin_deps["plan"]
+
+    sub.status = SubscriptionStatus.EXPIRED.value
+    sub.end_date = date.today() - timedelta(days=3)
+    user_repo.find_by_phone_or_username.return_value = user
+    sub_repo.find_active_by_username.return_value = None
+    sub_repo.find_latest_by_username.return_value = sub
+
+    with pytest.raises(CheckInDeniedException) as exc_info:
+        service.process_checkin(
+            key="HV123456",
+            method=CheckInMethod.MANUAL.value,
+        )
+
+    exc = exc_info.value
+    assert exc.denial_code == "EXPIRED"
+    assert exc.reason == DenialReason.EXPIRED.value
+    assert exc.member_info == {
+        "username": user.username,
+        "full_name": user.full_name,
+        "plan_name": plan.name,
+        "end_date": sub.end_date,
+        "freeze_start_date": None,
+        "freeze_end_date": None,
+        "status": SubscriptionStatus.EXPIRED.value,
+    }
+    sub_repo.find_latest_by_username.assert_called_once_with(user.username)
+    check_in_repo.create_with_cursor.assert_called_once()
+    created_log = check_in_repo.create_with_cursor.call_args[0][1]
+    assert created_log.status == CheckInStatus.DENIED.value
+    assert created_log.denial_reason == DenialReason.EXPIRED.value

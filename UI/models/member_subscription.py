@@ -1,4 +1,4 @@
-"""Domain Entity MemberSubscription mapped to database table MemberSubscription."""
+"""Domain Entity MemberSubscription mapped to MemberSubscription table."""
 
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ class MemberSubscription(BaseModel):
         qr_code: Chuỗi mã token QR định danh duy nhất (Unique).
         start_date: Ngày kích hoạt gói tập.
         end_date: Ngày hết hạn của gói tập.
-        remaining_check_in_sessions: Số lượt điểm danh còn lại (None = không giới hạn).
+        remaining_check_in_sessions: Số lượt điểm danh còn lại
+            (None = không giới hạn).
         remaining_pt_sessions: Số buổi PT còn lại.
         freeze_start_date: Ngày bắt đầu bảo lưu (nếu có).
         freeze_end_date: Ngày kết thúc bảo lưu (nếu có).
@@ -57,14 +58,22 @@ class MemberSubscription(BaseModel):
             target_date: Ngày cần kiểm tra (mặc định: ngày hiện tại).
 
         Returns:
-            Tuple[bool, str]: (Đủ điều kiện: True/False, Thông điệp/Lý do từ chối).
+            Tuple[bool, str]: (Đủ điều kiện: True/False, Thông điệp/Lý do).
         """
         check_date = target_date or date.today()
 
         # 1. Guard clause: Trạng thái thẻ phải là ACTIVE
         if self.status != SubscriptionStatus.ACTIVE.value:
             if self.status == SubscriptionStatus.FROZEN.value:
+                if self.freeze_end_date:
+                    end_str = self.freeze_end_date.strftime("%d/%m/%Y")
+                    return (
+                        False,
+                        f"Thẻ hội viên đang bảo lưu đến ngày {end_str}.",
+                    )
                 return False, "Thẻ hội viên đang trong thời gian bảo lưu."
+            if self.status == SubscriptionStatus.EXPIRED.value:
+                return False, DenialReason.EXPIRED.value
             if self.status == SubscriptionStatus.CANCELLED.value:
                 return False, "Thẻ hội viên đã bị hủy bỏ."
             return False, DenialReason.NOT_ACTIVE.value

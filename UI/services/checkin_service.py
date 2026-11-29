@@ -11,7 +11,12 @@ from datetime import date, datetime
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
-from constants import CheckInMethod, CheckInStatus, DenialReason
+from constants import (
+    CheckInMethod,
+    CheckInStatus,
+    DenialReason,
+    SubscriptionStatus,
+)
 from database.db_connection import db
 from exceptions import CheckInDeniedException
 from models.check_in_log import CheckInLog
@@ -74,6 +79,9 @@ class CheckInService:
                 "Mã QR hoặc thông tin tra cứu không được để trống."
             )
 
+        if hasattr(self.sub_repo, "sync_scheduled_freezes"):
+            self.sub_repo.sync_scheduled_freezes(target_date)
+
         subscription: Optional[MemberSubscription] = None
         user: Optional[User] = None
 
@@ -89,6 +97,15 @@ class CheckInService:
                 subscription = self.sub_repo.find_active_by_username(
                     user.username
                 )
+                if (
+                    not subscription
+                    and hasattr(self.sub_repo, "find_latest_by_username")
+                ):
+                    candidate = self.sub_repo.find_latest_by_username(
+                        user.username
+                    )
+                    if isinstance(candidate, MemberSubscription):
+                        subscription = candidate
 
         # 2. Xử lý trường hợp không tìm thấy thẻ hoặc hội viên
         if not subscription or not user:
@@ -105,16 +122,19 @@ class CheckInService:
 
         # 3. Kiểm tra tính hợp lệ của tài khoản người dùng
         if not user.is_active():
+            reason = DenialReason.USER_LOCKED.value
             check_in_id = self._record_denial_log(
                 subscription=subscription,
                 user=user,
-                reason=DenialReason.USER_LOCKED.value,
+                reason=reason,
                 admin_id=admin_id,
             )
             raise CheckInDeniedException(
-                DenialReason.USER_LOCKED.value,
+                reason,
                 username=user.username,
                 check_in_id=check_in_id,
+                denial_code=self._classify_denial_code(subscription, reason),
+                member_info=self._build_member_info(user, subscription),
             )
 
         # 4. Kiểm tra Guard Clauses của thẻ hội viên (is_eligible_for_checkin)
@@ -127,7 +147,11 @@ class CheckInService:
                 admin_id=admin_id,
             )
             raise CheckInDeniedException(
-                reason, username=user.username, check_in_id=check_in_id
+                reason,
+                username=user.username,
+                check_in_id=check_in_id,
+                denial_code=self._classify_denial_code(subscription, reason),
+                member_info=self._build_member_info(user, subscription),
             )
 
         # 5. Ghi log thành công cùng transaction với việc giảm lượt.
@@ -170,6 +194,8 @@ class CheckInService:
                 reason,
                 username=user.username,
                 check_in_id=denied_check_in_id,
+                denial_code=self._classify_denial_code(subscription, reason),
+                member_info=self._build_member_info(user, subscription),
             )
 
         if has_limited_sessions:
@@ -221,3 +247,38 @@ class CheckInService:
         with self.db.transaction(dictionary=False) as cursor:
             self.check_in_repo.create_with_cursor(cursor, denial_log)
         return check_in_id
+
+    def _build_member_info(
+        self, user: User, subscription: MemberSubscription
+    ) -> Dict[str, Any]:
+        """Build member and subscription details for UI preview on denial."""
+        plan = self.plan_repo.get_by_id(subscription.plan_id)
+        plan_name = plan.name if plan else subscription.plan_id
+        return {
+            "username": user.username,
+            "full_name": user.full_name or user.username,
+            "plan_name": plan_name,
+            "end_date": subscription.end_date,
+            "freeze_start_date": subscription.freeze_start_date,
+            "freeze_end_date": subscription.freeze_end_date,
+            "status": subscription.status,
+        }
+
+    def _classify_denial_code(
+        self, subscription: MemberSubscription, reason: str
+    ) -> str:
+        """Classify a check-in denial into a machine-readable status code."""
+        if subscription.status == SubscriptionStatus.FROZEN.value:
+            return "FROZEN"
+        if (
+            subscription.status == SubscriptionStatus.EXPIRED.value
+            or reason == DenialReason.EXPIRED.value
+        ):
+            return "EXPIRED"
+        if subscription.status == SubscriptionStatus.CANCELLED.value:
+            return "CANCELLED"
+        if reason == DenialReason.OUT_OF_SESSIONS.value:
+            return "OUT_OF_SESSIONS"
+        if reason == DenialReason.USER_LOCKED.value:
+            return "USER_LOCKED"
+        return "DENIED"

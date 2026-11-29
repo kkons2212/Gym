@@ -62,6 +62,10 @@ QFrame#cardFrame[checkinStatus="denied"] {
     border: 1px solid #DC2626;
 }
 
+QFrame#cardFrame[checkinStatus="warning"] {
+    border: 1px solid #F59E0B;
+}
+
 /* Inputs */
 QLineEdit, QSpinBox, QDoubleSpinBox, QDateEdit, QTimeEdit {
     background-color: #0F172A;

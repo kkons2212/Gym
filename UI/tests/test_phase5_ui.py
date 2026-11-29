@@ -1,22 +1,35 @@
 """Headless tests for the Phase 5 desktop workflows."""
 
 import base64
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QBuffer, QIODevice, Qt
+from PyQt6.QtCore import QBuffer, QDate, QIODevice, Qt
 from PyQt6.QtGui import QImage
 from PyQt6.QtWidgets import QDialog, QLabel
 
 from components.qr_widget import QRWidget
-from constants import CheckInMethod, CheckInStatus, PaymentMethod
+from constants import (
+    CheckInMethod,
+    CheckInStatus,
+    DenialReason,
+    PaymentMethod,
+)
 from desktop_portal.dialogs import register_member_dialog as register_module
+from desktop_portal.dialogs.cancel_subscription_dialog import (
+    CancelSubscriptionDialog,
+)
+from desktop_portal.dialogs.edit_member_dialog import EditMemberDialog
+from desktop_portal.dialogs.freeze_subscription_dialog import (
+    FreezeSubscriptionDialog,
+)
 from desktop_portal.dialogs.register_member_dialog import RegisterMemberDialog
+from desktop_portal.views import members_page as members_page_module
 from desktop_portal.views.checkin_counter_page import CheckInCounterPage
 from desktop_portal.views.members_page import MembersPage
 from desktop_portal.views.pos_billing_page import PosBillingPage
-from exceptions import CheckInDeniedException
+from exceptions import CheckInDeniedException, ValidationException
 from models.package_plan import PackagePlan
 from web_portal.member_portal_window import MemberPortalWindow
 from web_portal.pt_portal_window import PtPortalWindow
@@ -338,6 +351,100 @@ def test_checkin_without_subscription_does_not_add_persisted_log():
     assert page.status_title.text() == "ĐIỂM DANH BỊ TỪ CHỐI"
 
 
+def test_checkin_page_expired_denial_shows_member_preview_and_log():
+    expired_end = date(2026, 11, 20)
+    err = CheckInDeniedException(
+        DenialReason.EXPIRED.value,
+        username="HV000001",
+        check_in_id="CK000101",
+        denial_code="EXPIRED",
+        member_info={
+            "username": "HV000001",
+            "full_name": "Nguyen A",
+            "plan_name": "Gói tháng",
+            "end_date": expired_end,
+            "freeze_start_date": None,
+            "freeze_end_date": None,
+            "status": "EXPIRED",
+        },
+    )
+    logs = [
+        {
+            "check_in_id": "CK000101",
+            "check_in_at": date(2026, 11, 29),
+            "username": "HV000001",
+            "full_name": "Nguyen A",
+            "status": CheckInStatus.DENIED.value,
+            "denial_reason": DenialReason.EXPIRED.value,
+        }
+    ]
+    page = CheckInCounterPage(
+        checkin_service=_FakeCheckInService(err),
+        check_in_repo=_FakeCheckInRepository(logs),
+    )
+    page.txt_search.setText("0912345678")
+    page.do_checkin()
+
+    assert page.status_title.text() == "THẺ HỘI VIÊN ĐÃ HẾT HẠN"
+    assert page.badge_status.text() == "HẾT HẠN"
+    assert "20/11/2026" in page.status_message.text()
+    assert page.lbl_member_name.text() == "Nguyen A"
+    assert page.lbl_code.text() == "Mã HV: HV000001"
+    assert page.lbl_pkg.text() == "Gói: Gói tháng"
+    assert page.lbl_expiry.text() == "Hạn: 2026-11-20"
+    assert page.table.rowCount() == 1
+    assert page.table.item(0, 4).text() == "Từ chối (Hết hạn)"
+
+
+def test_checkin_page_frozen_denial_shows_warning_and_log():
+    freeze_start = date(2026, 11, 25)
+    freeze_end = date(2026, 12, 5)
+    denial_reason = "Thẻ hội viên đang bảo lưu đến ngày 05/12/2026."
+    err = CheckInDeniedException(
+        denial_reason,
+        username="HV000002",
+        check_in_id="CK000102",
+        denial_code="FROZEN",
+        member_info={
+            "username": "HV000002",
+            "full_name": "Tran B",
+            "plan_name": "Gói VIP",
+            "end_date": date(2027, 1, 10),
+            "freeze_start_date": freeze_start,
+            "freeze_end_date": freeze_end,
+            "status": "FROZEN",
+        },
+    )
+    logs = [
+        {
+            "check_in_id": "CK000102",
+            "check_in_at": date(2026, 11, 29),
+            "username": "HV000002",
+            "full_name": "Tran B",
+            "status": CheckInStatus.DENIED.value,
+            "denial_reason": denial_reason,
+        }
+    ]
+    page = CheckInCounterPage(
+        checkin_service=_FakeCheckInService(err),
+        check_in_repo=_FakeCheckInRepository(logs),
+    )
+    page.txt_search.setText("HV000002")
+    page.do_checkin()
+
+    assert page.status_title.text() == "THẺ ĐANG ĐƯỢC BẢO LƯU"
+    assert page.badge_status.text() == "ĐANG BẢO LƯU"
+    assert page.status_card.property("checkinStatus") == "warning"
+    assert "25/11/2026" in page.status_message.text()
+    assert "05/12/2026" in page.status_message.text()
+    assert page.lbl_member_name.text() == "Tran B"
+    assert page.lbl_code.text() == "Mã HV: HV000002"
+    assert page.lbl_pkg.text() == "Gói: Gói VIP"
+    assert page.lbl_expiry.text() == "Hạn: 2027-01-10"
+    assert page.table.rowCount() == 1
+    assert page.table.item(0, 4).text() == "Từ chối (Đang bảo lưu)"
+
+
 def test_members_page_maps_live_summary_to_active_member():
     page = MembersPage(
         subscription_repo=_FakeMemberSummaryRepository()
@@ -431,3 +538,338 @@ def test_pt_portal_tabs_and_availability_grid():
     added_slot = window.availability_slots[-1]
     window.remove_avail_slot(added_slot)
     assert len(window.availability_slots) == initial_count
+
+
+class _FakeLifecycleMemberService:
+    def __init__(self):
+        self.profile_updates = []
+        self.freeze_calls = []
+        self.cancel_calls = []
+        self.error_to_raise = None
+
+    def update_member_profile(self, **kwargs):
+        if self.error_to_raise:
+            raise self.error_to_raise
+        self.profile_updates.append(kwargs)
+        return {"success": True, **kwargs}
+
+    def freeze_subscription(self, **kwargs):
+        reason = (kwargs.get("reason") or "").strip()
+        if len(reason) < 3:
+            raise ValidationException(
+                "Vui lòng nhập lý do bảo lưu gói tập (tối thiểu 3 ký tự).",
+                "reason",
+            )
+        if self.error_to_raise:
+            raise self.error_to_raise
+        self.freeze_calls.append(kwargs)
+        return {"success": True, **kwargs}
+
+    def cancel_subscription(self, **kwargs):
+        reason = (kwargs.get("reason") or "").strip()
+        if len(reason) < 10:
+            raise ValidationException(
+                "Vui lòng nhập lý do hủy gói (tối thiểu 10 ký tự).",
+                "reason",
+            )
+        if self.error_to_raise:
+            raise self.error_to_raise
+        self.cancel_calls.append(kwargs)
+        return {"success": True, **kwargs}
+
+
+def _sample_member_view(**overrides):
+    data = {
+        "code": "HV000001",
+        "name": "Nguyen Van A",
+        "phone": "0912345678",
+        "email": "a@example.com",
+        "gender": 0,
+        "subscription_id": "SUB0001",
+        "subscription_status": "ACTIVE",
+        "package_name": "Gói tháng",
+        "expiry_date": "2026-12-31",
+    }
+    data.update(overrides)
+    return data
+
+
+def test_edit_member_dialog_prefill_validation_and_save():
+    service = _FakeLifecycleMemberService()
+    dialog = EditMemberDialog(
+        _sample_member_view(), member_service=service
+    )
+
+    assert dialog.txt_username.isReadOnly()
+    assert dialog.txt_username.text() == "HV000001"
+    assert dialog.txt_full_name.text() == "Nguyen Van A"
+    assert dialog.txt_phone.text() == "0912345678"
+    assert dialog.txt_email.text() == "a@example.com"
+    assert dialog.cbo_gender.currentData() == 0
+
+    # Validation error displayed without accepting
+    service.error_to_raise = ValidationException(
+        "Số điện thoại không hợp lệ.", "phone"
+    )
+    dialog.save_changes()
+    assert not dialog.lbl_error.isHidden()
+    assert "Số điện thoại không hợp lệ." in dialog.lbl_error.text()
+    assert dialog.result() != QDialog.DialogCode.Accepted
+
+    # Valid save calls service and accepts
+    service.error_to_raise = None
+    dialog.txt_full_name.setText("Nguyen Van A Updated")
+    dialog.txt_phone.setText("0988777666")
+    dialog.txt_email.setText("updated@example.com")
+    dialog.cbo_gender.setCurrentIndex(2)
+    dialog.save_changes()
+
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert len(service.profile_updates) == 1
+    assert service.profile_updates[0] == {
+        "username": "HV000001",
+        "full_name": "Nguyen Van A Updated",
+        "phone": "0988777666",
+        "email": "updated@example.com",
+        "gender": 2,
+    }
+    assert dialog.result_data["full_name"] == "Nguyen Van A Updated"
+
+
+def test_freeze_subscription_dialog_projection_and_confirm():
+    service = _FakeLifecycleMemberService()
+    dialog = FreezeSubscriptionDialog(
+        _sample_member_view(expiry_date="2026-12-31"),
+        member_service=service,
+    )
+
+    today_qd = QDate.currentDate()
+    start_qd = today_qd.addDays(2)
+    end_qd = today_qd.addDays(12)
+
+    dialog.dp_start.setDate(start_qd)
+    dialog.dp_end.setDate(end_qd)
+
+    assert "10 ngày" in dialog.lbl_days_frozen.text()
+    assert "2027-01-10" in dialog.lbl_projected_end.text()
+    assert end_qd.toString("dd/MM/yyyy") in dialog.lbl_auto_unfreeze.text()
+
+    # Invalid range (end <= start) updates projection cleanly
+    dialog.dp_end.setDate(start_qd)
+    assert "0 ngày" in dialog.lbl_days_frozen.text()
+    assert "..." in dialog.lbl_projected_end.text()
+
+    # Restore valid dates and test short reason block
+    dialog.dp_end.setDate(end_qd)
+    dialog.txt_reason.setText("ab")
+    dialog.confirm_freeze()
+    assert not dialog.lbl_error.isHidden()
+    assert "tối thiểu 3 ký tự" in dialog.lbl_error.text()
+    assert service.freeze_calls == []
+    assert dialog.result() != QDialog.DialogCode.Accepted
+
+    # Valid reason calls service & accepts
+    dialog.txt_reason.setText("Đi công tác nước ngoài")
+    dialog.confirm_freeze()
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert len(service.freeze_calls) == 1
+    assert service.freeze_calls[0] == {
+        "subscription_id": "SUB0001",
+        "freeze_start_date": start_qd.toPyDate(),
+        "freeze_end_date": end_qd.toPyDate(),
+        "reason": "Đi công tác nước ngoài",
+    }
+
+
+def test_cancel_subscription_dialog_validation_and_confirm():
+    service = _FakeLifecycleMemberService()
+    dialog = CancelSubscriptionDialog(
+        _sample_member_view(), member_service=service
+    )
+
+    dialog.txt_reason.setPlainText("Quá ngắn")
+    dialog.confirm_cancel()
+    assert not dialog.lbl_error.isHidden()
+    assert "tối thiểu 10 ký tự" in dialog.lbl_error.text()
+    assert service.cancel_calls == []
+    assert dialog.result() != QDialog.DialogCode.Accepted
+
+    dialog.txt_reason.setPlainText("Khách hàng chuyển chỗ ở xa phòng tập")
+    dialog.confirm_cancel()
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert service.cancel_calls == [
+        {
+            "subscription_id": "SUB0001",
+            "reason": "Khách hàng chuyển chỗ ở xa phòng tập",
+        }
+    ]
+
+
+class _FakeLifecycleSummaryRepository:
+    def __init__(self, rows):
+        self.rows = rows
+        self.calls = 0
+
+    def get_member_summaries(self):
+        self.calls += 1
+        return self.rows
+
+
+def test_members_page_action_button_states_and_dialog_reload(monkeypatch):
+    today = date.today()
+    rows = [
+        {
+            "username": "HV001",
+            "full_name": "Active Member",
+            "phone": "0911111111",
+            "email": "a1@example.com",
+            "gender": 1,
+            "user_status": "ACTIVE",
+            "subscription_id": "SUB001",
+            "qr_code": "QR1",
+            "start_date": today,
+            "end_date": today + timedelta(days=30),
+            "freeze_start_date": None,
+            "freeze_end_date": None,
+            "subscription_status": "ACTIVE",
+            "remaining_check_in_sessions": 10,
+            "remaining_pt_sessions": 0,
+            "assigned_pt_id": None,
+            "plan_id": "PKG01",
+            "plan_name": "Gói tháng",
+        },
+        {
+            "username": "HV002",
+            "full_name": "Frozen Member",
+            "phone": "0922222222",
+            "email": "a2@example.com",
+            "gender": 0,
+            "user_status": "ACTIVE",
+            "subscription_id": "SUB002",
+            "qr_code": "QR2",
+            "start_date": today,
+            "end_date": today + timedelta(days=30),
+            "freeze_start_date": today,
+            "freeze_end_date": date(2026, 12, 10),
+            "subscription_status": "FROZEN",
+            "remaining_check_in_sessions": 10,
+            "remaining_pt_sessions": 0,
+            "assigned_pt_id": None,
+            "plan_id": "PKG01",
+            "plan_name": "Gói tháng",
+        },
+        {
+            "username": "HV003",
+            "full_name": "Cancelled Member",
+            "phone": "0933333333",
+            "email": "a3@example.com",
+            "gender": 1,
+            "user_status": "ACTIVE",
+            "subscription_id": "SUB003",
+            "qr_code": "QR3",
+            "start_date": today,
+            "end_date": today + timedelta(days=30),
+            "freeze_start_date": None,
+            "freeze_end_date": None,
+            "subscription_status": "CANCELLED",
+            "remaining_check_in_sessions": 0,
+            "remaining_pt_sessions": 0,
+            "assigned_pt_id": None,
+            "plan_id": "PKG01",
+            "plan_name": "Gói tháng",
+        },
+        {
+            "username": "HV004",
+            "full_name": "Scheduled Freeze Member",
+            "phone": "0944444444",
+            "email": "a4@example.com",
+            "gender": 1,
+            "user_status": "ACTIVE",
+            "subscription_id": "SUB004",
+            "qr_code": "QR4",
+            "start_date": today,
+            "end_date": today + timedelta(days=35),
+            "freeze_start_date": date(2026, 12, 5),
+            "freeze_end_date": date(2026, 12, 10),
+            "subscription_status": "ACTIVE",
+            "remaining_check_in_sessions": 10,
+            "remaining_pt_sessions": 0,
+            "assigned_pt_id": None,
+            "plan_id": "PKG01",
+            "plan_name": "Gói tháng",
+        },
+    ]
+    repo = _FakeLifecycleSummaryRepository(rows)
+    fake_service = _FakeLifecycleMemberService()
+    page = MembersPage(
+        subscription_repo=repo, member_service=fake_service
+    )
+
+    assert page.table.rowCount() == 4
+    assert repo.calls == 1
+
+    # Row 0: ACTIVE -> edit, freeze, cancel all enabled
+    w_active = page.table.cellWidget(0, 6)
+    assert w_active.btn_edit.isEnabled()
+    assert w_active.btn_freeze.isEnabled()
+    assert w_active.btn_cancel.isEnabled()
+
+    # Row 1: FROZEN -> freeze disabled with tooltip, cancel enabled
+    w_frozen = page.table.cellWidget(1, 6)
+    assert w_frozen.btn_edit.isEnabled()
+    assert not w_frozen.btn_freeze.isEnabled()
+    assert "Đang bảo lưu đến 2026-12-10" in w_frozen.btn_freeze.toolTip()
+    assert w_frozen.btn_cancel.isEnabled()
+    status_item = page.table.item(1, 5)
+    assert status_item.text() == "Đang bảo lưu"
+    assert "2026-12-10" in status_item.toolTip()
+
+    # Row 2: CANCELLED -> freeze & cancel disabled
+    w_cancelled = page.table.cellWidget(2, 6)
+    assert w_cancelled.btn_edit.isEnabled()
+    assert not w_cancelled.btn_freeze.isEnabled()
+    assert not w_cancelled.btn_cancel.isEnabled()
+
+    # Row 3: ACTIVE with scheduled freeze -> freeze disabled with schedule tip
+    w_sched = page.table.cellWidget(3, 6)
+    assert w_sched.btn_edit.isEnabled()
+    assert not w_sched.btn_freeze.isEnabled()
+    assert "Đã hẹn bảo lưu: 2026-12-05 → 2026-12-10" in (
+        w_sched.btn_freeze.toolTip()
+    )
+    assert w_sched.btn_cancel.isEnabled()
+
+    # Accepted dialogs reload members; rejected dialogs do not
+    class _AcceptedStub:
+        def __init__(self, member, parent, member_service=None):
+            assert member_service is fake_service
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    class _RejectedStub:
+        def __init__(self, member, parent, member_service=None):
+            assert member_service is fake_service
+
+        def exec(self):
+            return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(members_page_module, "EditMemberDialog", _AcceptedStub)
+    page.open_edit_dialog(page._members[0])
+    assert repo.calls == 2
+
+    monkeypatch.setattr(
+        members_page_module, "FreezeSubscriptionDialog", _AcceptedStub
+    )
+    page.open_freeze_dialog(page._members[0])
+    assert repo.calls == 3
+
+    monkeypatch.setattr(
+        members_page_module, "CancelSubscriptionDialog", _AcceptedStub
+    )
+    page.open_cancel_dialog(page._members[0])
+    assert repo.calls == 4
+
+    monkeypatch.setattr(members_page_module, "EditMemberDialog", _RejectedStub)
+    page.open_edit_dialog(page._members[0])
+    assert repo.calls == 4

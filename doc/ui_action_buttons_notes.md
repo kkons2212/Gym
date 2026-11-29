@@ -8,9 +8,9 @@ Tài liệu này tổng hợp chi tiết kết quả rà soát, đối chiếu v
 
 | Màn Hình | Tên Nút | Kiểu Giao Diện (QSS) | Trạng Thái Xử Lý | Dialog Tham Chiếu WinUI 3 | Ghi Chú Nghiệp Vụ & Bố Cục |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Quản lý hội viên** (`MembersPage`) | `Sửa` | `tableAction` | Giao diện + Thông báo | `UserEditDialog.xaml` | Cho phép sửa họ tên, số điện thoại, email liên hệ của hội viên. |
-| | `Bảo lưu` | `tableAction` (`warning`) | Giao diện + Thông báo | `FreezeSubscriptionDialog.xaml` | Tiếp nhận ngày bắt đầu nghỉ, ngày tập lại, lý do bảo lưu; gia hạn hạn gói. |
-| | `Hủy gói` | `tableAction` (`danger`) | Giao diện + Xác nhận | `CancelSubscriptionDialog.xaml` | Cảnh báo thu hồi quyền lợi tập; yêu cầu xác nhận trước khi hủy. |
+| **Quản lý hội viên** (`MembersPage`) | `Sửa` | `tableAction` | Hoạt động đầy đủ | `UserEditDialog.xaml` | Cho phép sửa họ tên, số điện thoại, email và giới tính của hội viên qua `EditMemberDialog`. |
+| | `Bảo lưu` | `tableAction` (`warning`) | Hoạt động đầy đủ | `FreezeSubscriptionDialog.xaml` | Tiếp nhận ngày bắt đầu, ngày mở lại, lý do bảo lưu và cộng bù ngày vào `EndDate` qua `FreezeSubscriptionDialog`. Không có nút mở lại thủ công: hệ thống tự động mở lại gói (`ACTIVE`) khi đến ngày kết thúc bảo lưu. |
+| | `Hủy gói` | `tableAction` (`danger`) | Hoạt động đầy đủ | `CancelSubscriptionDialog.xaml` | Xác nhận hủy gói tập đang hoạt động hoặc đang bảo lưu qua `CancelSubscriptionDialog`, yêu cầu lý do và thu hồi lượt/trạng thái gói. |
 | | *(Mở chi tiết)* | *(Double-click dòng)* | Hoạt động đầy đủ | `MemberDetailDialog.xaml` | Đã bỏ nút "Chi tiết" để nhường không gian cho 3 nút trên; double-click vào dòng để mở chi tiết thẻ & QR. |
 | **Quản lý nhân sự** (`SettingsPage`) | `Sửa` | `tableAction` | Giao diện + Thông báo | `UserEditDialog.xaml` | Chỉnh sửa thông tin tài khoản và điều chỉnh vai trò truy cập hệ thống (Admin / PT). |
 | | `Khóa TK` / `Mở Khóa` | `tableAction` (`danger` / `success`) | Hoạt động đầy đủ | `SettingsPage.xaml` | Tự động đổi nhãn và màu theo trạng thái tài khoản (`Hoạt động` <-> `Tạm khóa`). |
@@ -74,7 +74,7 @@ Tài liệu này tổng hợp chi tiết kết quả rà soát, đối chiếu v
    - `QPushButton[tableAction="true"]` trong `UI/styles/dark_theme.qss` được đặt padding `0px 8px`, chiều cao chuẩn `28px`.
    - Mỗi ô thao tác sử dụng container `QWidget` kết hợp `QHBoxLayout` (`contentsMargins: 4, 2, 4, 2`, `spacing: 6`).
 2. **Quy tắc giao dịch CSDL khi gắn Backend**:
-   - **Bảo lưu gói tập**: Cập nhật trạng thái `FROZEN` trong bảng `MemberSubscriptions`, ghi nhận khoảng thời gian nghỉ và tự động cộng thêm số ngày bảo lưu vào `end_date`.
+   - **Bảo lưu gói tập & tự động mở lại theo ngày**: Khi tạo bảo lưu, hệ thống lưu `FreezeStartDate` và `FreezeEndDate`, đồng thời cộng bù số ngày bảo lưu vào `EndDate`. Nếu ngày bắt đầu là hôm nay, trạng thái chuyển ngay sang `FROZEN`; nếu hẹn lịch trong tương lai, gói giữ nguyên `ACTIVE` và tự động chuyển sang `FROZEN` khi đến `FreezeStartDate`. Khi đến hoặc qua `FreezeEndDate`, tác vụ đồng bộ (`sync_due_freezes` / `sync_scheduled_freezes`) tự động chuyển gói về `ACTIVE`, xóa `FreezeStartDate` / `FreezeEndDate` và ghi nhận thông báo cho hội viên (không cần thao tác mở lại thủ công trên giao diện).
    - **Hủy gói tập & Hoàn tiền**: Mở transaction cập nhật bảng `Invoices` (`status = 'REFUNDED'`), đồng thời hủy quyền sử dụng trong `MemberSubscriptions` (`status = 'CANCELLED'`) và vô hiệu hóa mã QR để chặn cửa quầy điểm danh.
 3. **Bảo toàn tính toàn vẹn của kiểm thử**:
    - Toàn bộ 49/49 unit test trong `UI/tests/` tiếp tục vượt qua ổn định 100%.
