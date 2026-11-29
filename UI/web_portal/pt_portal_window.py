@@ -1184,8 +1184,8 @@ class PtPortalWindow(QMainWindow):
         d_layout.addWidget(lbl_info_title)
 
         rows = [
-            ("Chuyên môn huấn luyện:", self.pt.get("specialty", "Huấn luyện viên cá nhân")),
-            ("Kinh nghiệm & Bằng cấp:", self.pt.get("experience", "Đang cập nhật")),
+            ("Mã huấn luyện viên:", self.pt.get("id", "PT01")),
+            ("Họ và tên HLV:", self.pt.get("name", "Huấn Luyện Viên")),
             ("Số điện thoại liên hệ:", self.pt.get("phone", "Chưa cập nhật")),
             (
                 "Địa chỉ email cá nhân:",

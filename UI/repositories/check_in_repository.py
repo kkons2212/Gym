@@ -72,3 +72,27 @@ class CheckInRepository(BaseRepository[CheckInLog]):
             "`CheckInLog`.`CheckInId` DESC LIMIT %s"
         )
         return self.execute_query(query, (limit,))
+
+    def get_logs_by_username(
+        self, username: str, limit: int = 50
+    ) -> List[Dict[str, Any]]:
+        """Fetch check-in attempts for a specific member by username."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit phải là số nguyên dương.")
+
+        query = (
+            "SELECT `CheckInLog`.`CheckInId` AS `check_in_id`, "
+            "`CheckInLog`.`check_in_at` AS `check_in_at`, "
+            "`CheckInLog`.`Status` AS `status`, "
+            "`CheckInLog`.`DenialReason` AS `denial_reason`, "
+            "`CheckInLog`.`SubscriptionId` AS `subscription_id`, "
+            "`CheckInLog`.`VerifiedByAdminId` AS `verified_by_admin_id`, "
+            "`CheckInLog`.`UserName` AS `username`, "
+            "`User`.`FullName` AS `full_name` "
+            "FROM `CheckInLog` "
+            "JOIN `User` ON `User`.`UserName` = `CheckInLog`.`UserName` "
+            "WHERE `CheckInLog`.`UserName` = %s "
+            "ORDER BY `CheckInLog`.`check_in_at` DESC, "
+            "`CheckInLog`.`CheckInId` DESC LIMIT %s"
+        )
+        return self.execute_query(query, (username, limit))
