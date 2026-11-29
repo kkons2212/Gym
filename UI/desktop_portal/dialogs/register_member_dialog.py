@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Any, Dict, Optional
 
 from PyQt6.QtCore import (
+    QDate,
     QObject,
     QRunnable,
     Qt,
@@ -15,6 +17,7 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtWidgets import (
     QComboBox,
+    QDateEdit,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -232,6 +235,49 @@ class RegisterMemberDialog(QDialog):
             )
         )
 
+        # Row 2: Effective Start Date (1) + Projected End Date (1)
+        row_dates_layout = QHBoxLayout()
+        row_dates_layout.setSpacing(12)
+
+        today_qdate = QDate.currentDate()
+        self.dp_start_date = QDateEdit()
+        self.dp_start_date.setFixedHeight(36)
+        self.dp_start_date.setObjectName("registration_start_date")
+        self.dp_start_date.setCalendarPopup(True)
+        self.dp_start_date.setDisplayFormat("dd/MM/yyyy")
+        self.dp_start_date.setMinimumDate(today_qdate)
+        self.dp_start_date.setDate(today_qdate)
+        self.dp_start_date.dateChanged.connect(self._update_total_amount)
+        start_date_error = QLabel()
+        start_date_error.setProperty("error", True)
+        start_date_error.setStyleSheet("color: #F87171; font-size: 11px;")
+        start_date_error.hide()
+        self._fields["start_date"] = self.dp_start_date
+        self._errors["start_date"] = start_date_error
+        row_dates_layout.addWidget(
+            self._create_field_widget(
+                "Ngày bắt đầu hiệu lực (*):",
+                self.dp_start_date,
+                "start_date",
+            ),
+            1,
+        )
+
+        self.txt_end_date = QLineEdit()
+        self.txt_end_date.setFixedHeight(36)
+        self.txt_end_date.setObjectName("registration_end_date")
+        self.txt_end_date.setReadOnly(True)
+        self.txt_end_date.setStyleSheet(
+            "color: #E2E8F0; background-color: #0F172A;"
+        )
+        row_dates_layout.addWidget(
+            self._create_field_widget(
+                "Ngày hết hạn dự kiến:", self.txt_end_date
+            ),
+            1,
+        )
+        step2_layout.addLayout(row_dates_layout)
+
         # Row 2: Payment method (1) + Total Amount (1)
         row_pay_layout = QHBoxLayout()
         row_pay_layout.setSpacing(12)
@@ -362,8 +408,11 @@ class RegisterMemberDialog(QDialog):
         plan = self._plans_by_id.get(plan_id)
         if plan:
             self.txt_total_amount.setText(f"{plan.price:,.0f} đ")
+            end_qdate = self.dp_start_date.date().addDays(plan.duration_days)
+            self.txt_end_date.setText(end_qdate.toString("dd/MM/yyyy"))
         else:
             self.txt_total_amount.clear()
+            self.txt_end_date.clear()
 
     def _load_active_plans(self) -> None:
         try:
@@ -430,6 +479,7 @@ class RegisterMemberDialog(QDialog):
         self.txt_email.setEnabled(not busy)
         self.txt_password.setEnabled(not busy)
         self.cbo_package.setEnabled(not busy)
+        self.dp_start_date.setEnabled(not busy)
         self.cbo_payment_method.setEnabled(not busy)
         if busy:
             self.submit_button.setText("Đang lưu dữ liệu…")
@@ -491,6 +541,14 @@ class RegisterMemberDialog(QDialog):
             self.cbo_package.setFocus()
             return
 
+        start_date = self.dp_start_date.date().toPyDate()
+        if start_date < date.today():
+            self._set_field_error(
+                "start_date",
+                "Ngày bắt đầu hiệu lực không được trước ngày hiện tại!",
+            )
+            return
+
         self._set_busy(True)
         try:
             plan = self.member_service.validate_registration(
@@ -501,6 +559,7 @@ class RegisterMemberDialog(QDialog):
                 email=email,
                 username=username,
                 password=password,
+                start_date=start_date,
             )
         except DuplicateUserException as err:
             self._set_busy(False)
@@ -555,6 +614,7 @@ class RegisterMemberDialog(QDialog):
                 username=self.txt_code.text().strip() or None,
                 password=self.txt_password.text().strip() or None,
                 gender=gender,
+                start_date=self.dp_start_date.date().toPyDate(),
             )
         except DuplicateUserException as err:
             self._set_busy(False)
@@ -650,10 +710,29 @@ class RegisterMemberDialog(QDialog):
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
 
+        start_val = (
+            result.get("start_date")
+            or getattr(result.get("subscription"), "start_date", None)
+            or self.dp_start_date.date().toPyDate()
+        )
+        end_val = result.get("end_date") or getattr(
+            result.get("subscription"), "end_date", None
+        )
+        start_str = (
+            start_val.strftime("%d/%m/%Y")
+            if hasattr(start_val, "strftime")
+            else str(start_val)
+        )
+        end_str = (
+            end_val.strftime("%d/%m/%Y")
+            if hasattr(end_val, "strftime")
+            else self.txt_end_date.text() or "—"
+        )
         detail = QLabel(
             f"{member.full_name}\n"
             f"Mã hội viên: {member.username}\n"
-            f"Gói tập: {plan.name}"
+            f"Gói tập: {plan.name}\n"
+            f"Hiệu lực: {start_str} → {end_str}"
         )
         detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
         detail.setWordWrap(True)
