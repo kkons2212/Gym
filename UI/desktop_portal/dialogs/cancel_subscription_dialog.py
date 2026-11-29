@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -183,4 +184,11 @@ class CancelSubscriptionDialog(QDialog):
             self.lbl_error.show()
             return
 
+        member_name = self.member.get("name", "")
+        pkg_name = self.member.get("package_name", "gói tập")
+        QMessageBox.information(
+            self,
+            "Thành Công",
+            f"Đã hủy gói {pkg_name} của hội viên {member_name} thành công.",
+        )
         self.accept()

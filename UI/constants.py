@@ -56,6 +56,7 @@ class CheckInMethod(str, Enum):
 
 class DenialReason(str, Enum):
     """Standardized reasons for denying a check-in attempt."""
+    NOT_STARTED = "Gói tập chưa đến ngày bắt đầu hiệu lực"
     EXPIRED = "Gói tập đã hết hạn sử dụng"
     OUT_OF_SESSIONS = "Đã sử dụng hết số lượt tập của gói"
     NOT_ACTIVE = "Thẻ hội viên không ở trạng thái hoạt động"

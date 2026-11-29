@@ -258,6 +258,7 @@ class CheckInService:
             "username": user.username,
             "full_name": user.full_name or user.username,
             "plan_name": plan_name,
+            "start_date": subscription.start_date,
             "end_date": subscription.end_date,
             "freeze_start_date": subscription.freeze_start_date,
             "freeze_end_date": subscription.freeze_end_date,
@@ -270,6 +271,11 @@ class CheckInService:
         """Classify a check-in denial into a machine-readable status code."""
         if subscription.status == SubscriptionStatus.FROZEN.value:
             return "FROZEN"
+        if (
+            reason == DenialReason.NOT_STARTED.value
+            or "chưa đến ngày hiệu lực" in reason.casefold()
+        ):
+            return "NOT_STARTED"
         if (
             subscription.status == SubscriptionStatus.EXPIRED.value
             or reason == DenialReason.EXPIRED.value

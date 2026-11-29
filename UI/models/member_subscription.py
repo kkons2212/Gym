@@ -78,11 +78,19 @@ class MemberSubscription(BaseModel):
                 return False, "Thẻ hội viên đã bị hủy bỏ."
             return False, DenialReason.NOT_ACTIVE.value
 
-        # 2. Guard clause: Kiểm tra thời hạn kết thúc
+        # 2. Guard clause: Kiểm tra ngày bắt đầu hiệu lực
+        if self.start_date and self.start_date > check_date:
+            start_str = self.start_date.strftime("%d/%m/%Y")
+            return (
+                False,
+                f"Gói tập chưa đến ngày hiệu lực (bắt đầu từ {start_str}).",
+            )
+
+        # 3. Guard clause: Kiểm tra thời hạn kết thúc
         if self.end_date and self.end_date < check_date:
             return False, DenialReason.EXPIRED.value
 
-        # 3. Guard clause: Kiểm tra số buổi còn lại nếu gói có giới hạn
+        # 4. Guard clause: Kiểm tra số buổi còn lại nếu gói có giới hạn
         if self.remaining_check_in_sessions is not None:
             if self.remaining_check_in_sessions <= 0:
                 return False, DenialReason.OUT_OF_SESSIONS.value

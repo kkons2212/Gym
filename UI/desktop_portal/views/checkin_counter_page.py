@@ -289,6 +289,23 @@ class CheckInCounterPage(QWidget):
                 "warning",
             )
 
+        if denial_code == "NOT_STARTED" or "chưa đến ngày hiệu lực" in reason_cf:
+            start_val = info.get("start_date")
+            if start_val:
+                start = self._format_date_vn(start_val)
+                message = (
+                    f"Gói tập chưa đến ngày hiệu lực (bắt đầu từ ngày {start}). "
+                    "Hội viên chỉ có thể check-in từ ngày bắt đầu hiệu lực."
+                )
+            else:
+                message = reason
+            return (
+                "GÓI TẬP CHƯA CÓ HIỆU LỰC",
+                message,
+                "CHƯA HIỆU LỰC",
+                "warning",
+            )
+
         if denial_code == "EXPIRED" or "hết hạn" in reason_cf:
             end_val = info.get("end_date")
             if end_val:

@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -195,4 +196,9 @@ class EditMemberDialog(QDialog):
             self.lbl_error.show()
             return
 
+        QMessageBox.information(
+            self,
+            "Thành Công",
+            f"Đã cập nhật thông tin hội viên {full_name} ({username}) thành công.",
+        )
         self.accept()

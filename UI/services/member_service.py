@@ -67,6 +67,7 @@ class MemberService:
         email: Optional[str] = None,
         username: Optional[str] = None,
         password: Optional[str] = None,
+        start_date: Optional[date] = None,
     ) -> PackagePlan:
         """Validate a registration before a payment request is presented."""
         return self._validate_registration_inputs(
@@ -77,6 +78,7 @@ class MemberService:
             email,
             username,
             password,
+            start_date,
         )[4]
 
     def _validate_registration_inputs(
@@ -88,6 +90,7 @@ class MemberService:
         email: Optional[str],
         username: Optional[str] = None,
         password: Optional[str] = None,
+        start_date: Optional[date] = None,
     ) -> Tuple[str, str, Optional[str], str, PackagePlan]:
         full_name = full_name.strip() if full_name else ""
         if not full_name:
@@ -133,6 +136,12 @@ class MemberService:
         if existing_phone:
             raise DuplicateUserException("Số điện thoại", clean_phone)
 
+        if start_date is not None and start_date < date.today():
+            raise ValidationException(
+                "Ngày bắt đầu hiệu lực không được trước ngày hiện tại.",
+                "start_date",
+            )
+
         plan = self.plan_repo.get_by_id(plan_id)
         if not plan or not plan.is_available():
             raise PackageNotFoundException(plan_id)
@@ -152,6 +161,7 @@ class MemberService:
         invoice_code: Optional[str] = None,
         username: Optional[str] = None,
         password: Optional[str] = None,
+        start_date: Optional[date] = None,
     ) -> Dict[str, Any]:
         """Thực hiện quy trình đăng ký hội viên mới kèm gói tập và hóa đơn.
 
@@ -192,6 +202,7 @@ class MemberService:
             email,
             username,
             password,
+            start_date,
         )
 
         if invoice_code is not None:
@@ -203,7 +214,8 @@ class MemberService:
 
         # 4. Tính toán thời hạn và số buổi
         today = date.today()
-        end_date = today + timedelta(days=plan.duration_days)
+        effective_start = start_date or today
+        end_date = effective_start + timedelta(days=plan.duration_days)
         remaining_checkins = plan.max_check_in_sessions
         remaining_pts = plan.total_pt_sessions if plan.is_pt_included else 0
 
@@ -240,7 +252,7 @@ class MemberService:
             username=user_name,
             plan_id=plan.plan_id,
             qr_code=qr_token,
-            start_date=today,
+            start_date=effective_start,
             end_date=end_date,
             remaining_check_in_sessions=remaining_checkins,
             remaining_pt_sessions=remaining_pts,
@@ -298,6 +310,8 @@ class MemberService:
             "invoice": new_invoice,
             "notification": new_noti,
             "qr_code": qr_token,
+            "start_date": effective_start,
+            "end_date": end_date,
         }
 
     def sync_due_freezes(self, as_of_date: Optional[date] = None) -> int:

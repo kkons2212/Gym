@@ -905,3 +905,49 @@ def test_upgrade_rejects_same_or_cheaper_plan(mock_dependencies):
         service.calculate_renew_or_upgrade_quote(
             "SUB001", "UPGRADE", new_plan_id="PLAN_CHEAP"
         )
+
+
+def test_register_member_with_custom_and_past_start_date(mock_dependencies):
+    service = mock_dependencies["service"]
+    user_repo = mock_dependencies["user_repo"]
+    plan_repo = mock_dependencies["plan_repo"]
+    sub_repo = mock_dependencies["sub_repo"]
+    invoice_repo = mock_dependencies["invoice_repo"]
+
+    user_repo.find_by_phone.return_value = None
+    user_repo.find_by_username.return_value = None
+    plan_repo.get_by_id.return_value = mock_dependencies["plan"]
+
+    custom_start = date.today() + timedelta(days=5)
+    result = service.register_member_with_package(
+        full_name="Nguyễn Văn B",
+        phone="0912345679",
+        plan_id="PLAN_TEST",
+        payment_method=PaymentMethod.CASH.value,
+        start_date=custom_start,
+    )
+
+    assert result["start_date"] == custom_start
+    assert result["end_date"] == custom_start + timedelta(days=30)
+    created_sub = sub_repo.create_with_cursor.call_args[0][1]
+    assert created_sub.start_date == custom_start
+    assert created_sub.end_date == custom_start + timedelta(days=30)
+    assert invoice_repo.create_with_cursor.called
+
+    past_start = date.today() - timedelta(days=1)
+    with pytest.raises(ValidationException, match="trước ngày hiện tại"):
+        service.validate_registration(
+            full_name="Nguyễn Văn B",
+            phone="0912345679",
+            plan_id="PLAN_TEST",
+            payment_method=PaymentMethod.CASH.value,
+            start_date=past_start,
+        )
+    with pytest.raises(ValidationException, match="trước ngày hiện tại"):
+        service.register_member_with_package(
+            full_name="Nguyễn Văn B",
+            phone="0912345679",
+            plan_id="PLAN_TEST",
+            payment_method=PaymentMethod.CASH.value,
+            start_date=past_start,
+        )
