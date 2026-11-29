@@ -17,6 +17,7 @@ from constants import (
     PaymentMethod,
 )
 from desktop_portal.dialogs import register_member_dialog as register_module
+from desktop_portal.dialogs import renew_upgrade_dialog as renew_module
 from desktop_portal.dialogs.cancel_subscription_dialog import (
     CancelSubscriptionDialog,
 )
@@ -25,6 +26,7 @@ from desktop_portal.dialogs.freeze_subscription_dialog import (
     FreezeSubscriptionDialog,
 )
 from desktop_portal.dialogs.register_member_dialog import RegisterMemberDialog
+from desktop_portal.dialogs.renew_upgrade_dialog import RenewUpgradeDialog
 from desktop_portal.views import members_page as members_page_module
 from desktop_portal.views.checkin_counter_page import CheckInCounterPage
 from desktop_portal.views.members_page import MembersPage
@@ -873,3 +875,239 @@ def test_members_page_action_button_states_and_dialog_reload(monkeypatch):
     monkeypatch.setattr(members_page_module, "EditMemberDialog", _RejectedStub)
     page.open_edit_dialog(page._members[0])
     assert repo.calls == 4
+
+
+class _FakeRenewUpgradeService:
+    def __init__(self, plans):
+        self.plan_repo = _FakePackageRepository(plans)
+        self.plans = {p.plan_id: p for p in plans}
+        self.quote_calls = []
+        self.persist_calls = []
+
+    def generate_invoice_code(self):
+        return "HD-RENEW-001"
+
+    def calculate_renew_or_upgrade_quote(
+        self, subscription_id, mode, months=1, new_plan_id=None
+    ):
+        self.quote_calls.append((subscription_id, mode, months, new_plan_id))
+        if mode == "RENEW":
+            plan = self.plans["PKG01"]
+            amount = int(plan.price) * months
+            new_end = date(2026, 12, 31) + timedelta(days=30 * months)
+            return {
+                "mode": "RENEW",
+                "target_plan": plan,
+                "amount": amount,
+                "new_end_date": new_end,
+                "explanation": f"Gia hạn {months} tháng",
+            }
+        plan = self.plans[new_plan_id]
+        return {
+            "mode": "UPGRADE",
+            "target_plan": plan,
+            "amount": int(plan.price) - 200000,
+            "new_end_date": date(2027, 3, 1),
+            "explanation": "Khấu trừ 200,000 đ",
+        }
+
+    def renew_or_upgrade_subscription(self, **kwargs):
+        self.persist_calls.append(kwargs)
+        plan = self.plans.get(kwargs.get("new_plan_id") or "PKG01")
+        return {
+            "success": True,
+            "plan": plan,
+            "new_end_date": date(2027, 1, 30),
+        }
+
+
+def test_renew_upgrade_dialog_mode_switch_quote_and_cash_success(
+    monkeypatch,
+):
+    basic = _plan()  # 500,000
+    vip = PackagePlan(
+        plan_id="PKG_VIP",
+        name="Gói VIP 90 Ngày",
+        price=1500000,
+        duration_days=90,
+    )
+    service = _FakeRenewUpgradeService([basic, vip])
+    member = _sample_member_view(package_name=basic.name)
+    dialog = RenewUpgradeDialog(
+        member, member_service=service, plan_repo=service.plan_repo
+    )
+
+    # Initial mode: RENEW 1 month -> 500,000 đ
+    assert dialog.rb_renew.isChecked()
+    assert "500,000 đ" in dialog.lbl_amount.text()
+    assert "2027-01-30" in dialog.lbl_new_expiry.text()
+
+    # Switch to 3 months -> 1,500,000 đ
+    idx_3m = dialog.cbo_months.findData(3)
+    dialog.cbo_months.setCurrentIndex(idx_3m)
+    assert "1,500,000 đ" in dialog.lbl_amount.text()
+    assert "2027-03-31" in dialog.lbl_new_expiry.text()
+
+    # Switch to UPGRADE -> VIP plan (1,500,000 - 200,000 = 1,300,000 đ)
+    dialog.rb_upgrade.setChecked(True)
+    assert not dialog.cbo_plans.isHidden()
+    assert "1,300,000 đ" in dialog.lbl_amount.text()
+    assert "2027-03-01" in dialog.lbl_new_expiry.text()
+
+    # Cash checkout success
+    monkeypatch.setattr(
+        renew_module.QMessageBox, "information", lambda *args, **kwargs: None
+    )
+    dialog.rb_cash.setChecked(True)
+    dialog.submit_payment()
+
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert len(service.persist_calls) == 1
+    assert service.persist_calls[0]["mode"] == "UPGRADE"
+    assert (
+        service.persist_calls[0]["payment_method"]
+        == PaymentMethod.CASH.value
+    )
+
+
+def test_renew_upgrade_dialog_vietqr_cancelled_shows_error_inline(
+    monkeypatch,
+):
+    basic = _plan()
+    service = _FakeRenewUpgradeService([basic])
+    dialog = RenewUpgradeDialog(
+        _sample_member_view(package_name=basic.name),
+        member_service=service,
+        plan_repo=service.plan_repo,
+    )
+    dialog._set_busy(True)
+
+    class _CancelledQrDialog:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def exec(self):
+            return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(
+        renew_module, "VietQrPaymentDialog", _CancelledQrDialog
+    )
+    quote = service.calculate_renew_or_upgrade_quote("SUB001", "RENEW", 1)
+    dialog._on_qr_ready(
+        True,
+        "data:image/png;base64,cGF5bWVudA==",
+        quote,
+        "HD-RENEW-001",
+    )
+
+    assert service.persist_calls == []
+    assert not dialog._is_submitting
+    assert not dialog.lbl_error.isHidden()
+    assert "hủy" in dialog.lbl_error.text().lower()
+
+
+def test_members_page_renew_button_eligibility_and_reload(monkeypatch):
+    today = date.today()
+    rows = [
+        {
+            "username": "HV001",
+            "full_name": "Active Member",
+            "phone": "0911111111",
+            "email": "a1@example.com",
+            "gender": 1,
+            "user_status": "ACTIVE",
+            "subscription_id": "SUB001",
+            "qr_code": "QR1",
+            "start_date": today,
+            "end_date": today + timedelta(days=30),
+            "freeze_start_date": None,
+            "freeze_end_date": None,
+            "subscription_status": "ACTIVE",
+            "remaining_check_in_sessions": 10,
+            "remaining_pt_sessions": 0,
+            "assigned_pt_id": None,
+            "plan_id": "PKG01",
+            "plan_name": "Gói tháng",
+        },
+        {
+            "username": "HV002",
+            "full_name": "Frozen Member",
+            "phone": "0922222222",
+            "email": "a2@example.com",
+            "gender": 0,
+            "user_status": "ACTIVE",
+            "subscription_id": "SUB002",
+            "qr_code": "QR2",
+            "start_date": today,
+            "end_date": today + timedelta(days=30),
+            "freeze_start_date": today,
+            "freeze_end_date": today + timedelta(days=5),
+            "subscription_status": "FROZEN",
+            "remaining_check_in_sessions": 10,
+            "remaining_pt_sessions": 0,
+            "assigned_pt_id": None,
+            "plan_id": "PKG01",
+            "plan_name": "Gói tháng",
+        },
+        {
+            "username": "HV003",
+            "full_name": "Cancelled Member",
+            "phone": "0933333333",
+            "email": "a3@example.com",
+            "gender": 1,
+            "user_status": "ACTIVE",
+            "subscription_id": "SUB003",
+            "qr_code": "QR3",
+            "start_date": today,
+            "end_date": today + timedelta(days=30),
+            "freeze_start_date": None,
+            "freeze_end_date": None,
+            "subscription_status": "CANCELLED",
+            "remaining_check_in_sessions": 0,
+            "remaining_pt_sessions": 0,
+            "assigned_pt_id": None,
+            "plan_id": "PKG01",
+            "plan_name": "Gói tháng",
+        },
+    ]
+    repo = _FakeLifecycleSummaryRepository(rows)
+    fake_service = _FakeLifecycleMemberService()
+    page = MembersPage(
+        subscription_repo=repo, member_service=fake_service
+    )
+
+    assert page.table.columnWidth(6) == 335
+    w_active = page.table.cellWidget(0, 6)
+    assert w_active.btn_renew.text() == "Gia hạn / Nâng cấp"
+    assert w_active.btn_renew.isEnabled()
+
+    warnings = []
+    dialog_opened = []
+
+    class _RenewStub:
+        def __init__(self, member, parent, member_service=None):
+            dialog_opened.append(member["code"])
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(
+        members_page_module.QMessageBox,
+        "warning",
+        lambda *args, **kwargs: warnings.append(args),
+    )
+    monkeypatch.setattr(
+        members_page_module, "RenewUpgradeDialog", _RenewStub
+    )
+
+    # Ineligible FROZEN and CANCELLED trigger warning & do NOT open dialog
+    page.open_renew_upgrade_dialog(page._members[1])
+    page.open_renew_upgrade_dialog(page._members[2])
+    assert len(warnings) == 2
+    assert dialog_opened == []
+    assert repo.calls == 1
+
+    # Eligible ACTIVE opens RenewUpgradeDialog & reloads on Accepted
+    page.open_renew_upgrade_dialog(page._members[0])
+    assert dialog_opened == ["HV001"]
+    assert repo.calls == 2

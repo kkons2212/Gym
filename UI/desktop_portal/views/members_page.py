@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -30,6 +31,7 @@ from desktop_portal.dialogs.freeze_subscription_dialog import (
 )
 from desktop_portal.dialogs.member_detail_dialog import MemberDetailDialog
 from desktop_portal.dialogs.register_member_dialog import RegisterMemberDialog
+from desktop_portal.dialogs.renew_upgrade_dialog import RenewUpgradeDialog
 from exceptions import DatabaseTransactionException
 from repositories.subscription_repository import SubscriptionRepository
 from services.member_service import MemberService
@@ -159,7 +161,7 @@ class MembersPage(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(
             6, QHeaderView.ResizeMode.Fixed
         )
-        self.table.setColumnWidth(6, 220)
+        self.table.setColumnWidth(6, 335)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(48)
         self.table.cellDoubleClicked.connect(self._on_cell_double_clicked)
@@ -303,6 +305,14 @@ class MembersPage(QWidget):
             freeze_start = member.get("freeze_start_date")
             freeze_end = member.get("freeze_end_date")
 
+            btn_renew = QPushButton("Gia hạn / Nâng cấp")
+            btn_renew.setProperty("tableAction", True)
+            btn_renew.setProperty("actionVariant", "success")
+            btn_renew.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_renew.clicked.connect(
+                lambda ch, m=member: self.open_renew_upgrade_dialog(m)
+            )
+
             btn_edit = QPushButton("Sửa")
             btn_edit.setProperty("tableAction", True)
             btn_edit.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -349,6 +359,7 @@ class MembersPage(QWidget):
             )
 
             action_widget = QWidget()
+            action_widget.btn_renew = btn_renew
             action_widget.btn_edit = btn_edit
             action_widget.btn_freeze = btn_freeze
             action_widget.btn_cancel = btn_cancel
@@ -356,6 +367,7 @@ class MembersPage(QWidget):
             action_layout.setContentsMargins(4, 2, 4, 2)
             action_layout.setSpacing(6)
             action_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            action_layout.addWidget(btn_renew)
             action_layout.addWidget(btn_edit)
             action_layout.addWidget(btn_freeze)
             action_layout.addWidget(btn_cancel)
@@ -413,6 +425,40 @@ class MembersPage(QWidget):
 
     def open_cancel_dialog(self, member: Dict[str, Any]) -> None:
         dialog = CancelSubscriptionDialog(
+            member, self, member_service=self.member_service
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._load_members()
+
+    def open_renew_upgrade_dialog(self, member: Dict[str, Any]) -> None:
+        status = member.get("status")
+        sub_id = member.get("subscription_id")
+        sub_status = member.get("subscription_status")
+        if (
+            status == "Tạm khóa"
+            or not sub_id
+            or sub_status not in ("ACTIVE", "EXPIRED")
+        ):
+            if status == "Tạm khóa":
+                reason = "Tài khoản hội viên đang bị tạm khóa."
+            elif not sub_id:
+                reason = "Hội viên chưa có gói tập nào."
+            elif sub_status == "FROZEN":
+                reason = "Gói tập hiện tại đang ở trạng thái bảo lưu."
+            elif sub_status == "CANCELLED":
+                reason = "Gói tập hiện tại đã bị hủy."
+            else:
+                reason = "Trạng thái gói tập hiện tại không hợp lệ."
+            QMessageBox.warning(
+                self,
+                "Không Đủ Điều Kiện",
+                f"{reason}\n"
+                "Vui lòng sử dụng '+ Đăng Ký Hội Viên Mới' "
+                "để tạo gói mới.",
+            )
+            return
+
+        dialog = RenewUpgradeDialog(
             member, self, member_service=self.member_service
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
