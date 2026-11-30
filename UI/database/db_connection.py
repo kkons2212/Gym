@@ -39,23 +39,36 @@ class DatabaseConnection:
         pool_name = settings.db_pool_name
         pool_size = settings.db_pool_size
 
-        try:
-            self._pool = pooling.MySQLConnectionPool(
-                pool_name=pool_name,
-                pool_size=pool_size,
-                pool_reset_session=True,
-                **db_cfg,
-            )
-            logger.info(
-                "Đã khởi tạo MySQL Connection Pool thành công: name=%s, size=%d, db=%s",
-                pool_name,
-                pool_size,
-                db_cfg.get("database"),
-            )
-        except mysql.connector.Error as err:
-            self._pool = None
-            logger.error("Không thể khởi tạo MySQL Connection Pool: %s", err)
-            raise DatabaseTransactionException(err) from err
+        import time
+        max_retries = 3
+        for attempt in range(1, max_retries + 1):
+            try:
+                self._pool = pooling.MySQLConnectionPool(
+                    pool_name=pool_name,
+                    pool_size=pool_size,
+                    pool_reset_session=True,
+                    **db_cfg,
+                )
+                logger.info(
+                    "Đã khởi tạo MySQL Connection Pool thành công: name=%s, size=%d, db=%s",
+                    pool_name,
+                    pool_size,
+                    db_cfg.get("database"),
+                )
+                return
+            except mysql.connector.Error as err:
+                if attempt < max_retries and getattr(err, "errno", None) in (2003, 2013):
+                    logger.warning(
+                        "MySQL đang trong tiến trình khởi động (%s), tự động thử lại sau 2 giây (%d/%d)...",
+                        err,
+                        attempt,
+                        max_retries,
+                    )
+                    time.sleep(2)
+                else:
+                    self._pool = None
+                    logger.error("Không thể khởi tạo MySQL Connection Pool: %s", err)
+                    raise DatabaseTransactionException(err) from err
 
     def get_connection(self) -> mysql.connector.connection.MySQLConnection:
         """Lấy một kết nối còn rảnh từ connection pool.
