@@ -19,10 +19,11 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from desktop_portal.dialogs.register_member_dialog import RegisterMemberDialog
+from desktop_portal.presenters.pos_billing_presenter import PosBillingPresenter
 from exceptions import DatabaseTransactionException
 from models.package_plan import PackagePlan
 from repositories.package_plan_repository import PackagePlanRepository
-from desktop_portal.dialogs.register_member_dialog import RegisterMemberDialog
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     ACCENT_SUBTLE,
@@ -51,25 +52,23 @@ class PosBillingPage(QWidget):
         package_repo: Optional[PackagePlanRepository] = None,
     ) -> None:
         super().__init__(parent)
-        self.package_repo = package_repo or PackagePlanRepository()
+        self.presenter = PosBillingPresenter(
+            view=self, package_repo=package_repo
+        )
+        self.package_repo = self.presenter.package_repo
         self._plans: List[PackagePlan] = []
         self.selected_plan: Optional[PackagePlan] = None
         self._cards: List[QFrame] = []
 
-        # Main 2-column layout (Split-pane: Left 60%, Right 40%)
         main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(24, 24, 24, 24)
         main_layout.setSpacing(24)
 
-        # =========================================================================
-        # 1. LEFT COLUMN: Package Plans Catalog (Width: 6*)
-        # =========================================================================
         left_container = QWidget()
         left_layout = QVBoxLayout(left_container)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(14)
 
-        # Header: Search & Title
         title_box = QVBoxLayout()
         title_box.setSpacing(4)
         title = QLabel("DANH MỤC GÓI TẬP NIÊM YẾT")
@@ -82,7 +81,6 @@ class PosBillingPage(QWidget):
         title_box.addWidget(subtitle)
         left_layout.addLayout(title_box)
 
-        # Filter Input
         self.txt_filter = QLineEdit()
         self.txt_filter.setFixedHeight(38)
         self.txt_filter.setPlaceholderText("Tìm gói tập theo tên hoặc mô tả...")
@@ -107,7 +105,6 @@ class PosBillingPage(QWidget):
         self.status_label.hide()
         left_layout.addWidget(self.status_label)
 
-        # Packages ListView / ScrollArea
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
@@ -121,9 +118,6 @@ class PosBillingPage(QWidget):
 
         main_layout.addWidget(left_container, 6)
 
-        # =========================================================================
-        # 2. RIGHT COLUMN: Cart & Billing Checkout (Width: 4*)
-        # =========================================================================
         right_frame = QFrame()
         right_frame.setObjectName("posBillingCard")
         right_frame.setStyleSheet(f"""
@@ -137,14 +131,12 @@ class PosBillingPage(QWidget):
         right_layout.setContentsMargins(20, 20, 20, 20)
         right_layout.setSpacing(16)
 
-        # Section Title
         lbl_cart_title = QLabel("HÓA ĐƠN BÁN HÀNG POS")
         lbl_cart_title.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-size: 18px; font-weight: bold;"
         )
         right_layout.addWidget(lbl_cart_title)
 
-        # Member Selection
         member_box = QVBoxLayout()
         member_box.setSpacing(6)
         lbl_member = QLabel("Hội viên thanh toán:")
@@ -203,7 +195,6 @@ class PosBillingPage(QWidget):
         member_row.addWidget(self.btn_new_member)
         member_box.addLayout(member_row)
 
-        # Transaction Type Selector
         type_row = QHBoxLayout()
         type_row.setSpacing(16)
         self.rb_purchase = QRadioButton("Mua mới")
@@ -221,7 +212,6 @@ class PosBillingPage(QWidget):
         member_box.addLayout(type_row)
         right_layout.addLayout(member_box)
 
-        # Invoice Breakdown Line Items
         breakdown_box = QFrame()
         breakdown_box.setStyleSheet(f"""
             QFrame {{
@@ -255,13 +245,11 @@ class PosBillingPage(QWidget):
         )
         breakdown_layout.addWidget(self.lbl_selected_desc)
 
-        # Divider line
         div1 = QFrame()
         div1.setFixedHeight(1)
         div1.setStyleSheet(f"background-color: {BORDER_SUBTLE}; border: none;")
         breakdown_layout.addWidget(div1)
 
-        # Duration row
         row_dur = QHBoxLayout()
         lbl_dur_title = QLabel("Thời hạn sử dụng:")
         lbl_dur_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
@@ -272,7 +260,6 @@ class PosBillingPage(QWidget):
         row_dur.addWidget(self.lbl_dur_val)
         breakdown_layout.addLayout(row_dur)
 
-        # Gym sessions row
         row_gym = QHBoxLayout()
         lbl_gym_title = QLabel("Số buổi Gym:")
         lbl_gym_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
@@ -283,7 +270,6 @@ class PosBillingPage(QWidget):
         row_gym.addWidget(self.lbl_gym_val)
         breakdown_layout.addLayout(row_gym)
 
-        # PT sessions row
         row_pt = QHBoxLayout()
         lbl_pt_title = QLabel("Buổi PT kèm:")
         lbl_pt_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
@@ -294,13 +280,11 @@ class PosBillingPage(QWidget):
         row_pt.addWidget(self.lbl_pt_val)
         breakdown_layout.addLayout(row_pt)
 
-        # Divider line
         div2 = QFrame()
         div2.setFixedHeight(1)
         div2.setStyleSheet(f"background-color: {BORDER_SUBTLE}; border: none;")
         breakdown_layout.addWidget(div2)
 
-        # Subtotal row
         row_sub = QHBoxLayout()
         lbl_sub_title = QLabel("Tạm tính (Subtotal):")
         lbl_sub_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
@@ -313,7 +297,6 @@ class PosBillingPage(QWidget):
         row_sub.addWidget(self.lbl_sub_val)
         breakdown_layout.addLayout(row_sub)
 
-        # Total row (Green prominent)
         row_total = QHBoxLayout()
         lbl_total_title = QLabel("TỔNG THANH TOÁN:")
         lbl_total_title.setStyleSheet(
@@ -330,7 +313,6 @@ class PosBillingPage(QWidget):
 
         right_layout.addWidget(breakdown_box)
 
-        # Payment Methods
         pay_box = QVBoxLayout()
         pay_box.setSpacing(8)
         lbl_pay = QLabel("Phương thức thanh toán:")
@@ -391,52 +373,41 @@ class PosBillingPage(QWidget):
 
         right_layout.addStretch()
 
-        # Checkout Action Button
         self.btn_checkout = QPushButton("Thanh Toán và Xuất Hóa Đơn (Enter)")
         self.btn_checkout.setFixedHeight(46)
         self.btn_checkout.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_checkout.setStyleSheet(f"""
-            QPushButton {{
+        self.btn_checkout.setStyleSheet("""
+            QPushButton {
                 background-color: #16A34A;
                 border: none;
                 border-radius: 8px;
                 color: #FFFFFF;
                 font-size: 14px;
                 font-weight: bold;
-            }}
-            QPushButton:hover {{
+            }
+            QPushButton:hover {
                 background-color: #15803D;
-            }}
-            QPushButton:pressed {{
+            }
+            QPushButton:pressed {
                 background-color: #166534;
-            }}
+            }
         """)
         self.btn_checkout.clicked.connect(self._process_checkout)
         right_layout.addWidget(self.btn_checkout)
 
         main_layout.addWidget(right_frame, 4)
-
-        # Initial Load
         self._load_packages()
 
     def _load_members(self) -> None:
         """Load registered members into the combobox safely."""
         self.cb_members.clear()
         self.cb_members.addItem("-- Khách vãng lai / Đăng ký mới --", None)
-        try:
-            from repositories.user_repository import UserRepository
-            user_repo = UserRepository()
-            members = user_repo.get_all_members()
-            for m in members:
-                display = f"{m.full_name} • {m.phone or m.username}"
-                self.cb_members.addItem(display, m.username)
-        except Exception:
-            # Fallback if DB is disconnected in mock or unit test environments
-            pass
+        for item in self.presenter.load_members():
+            self.cb_members.addItem(item["display"], item["username"])
 
     def _load_packages(self) -> None:
         try:
-            self._plans = self.package_repo.get_active_plans()
+            self._plans = self.presenter.load_packages()
         except DatabaseTransactionException as err:
             self.status_label.setText(str(err))
             self.status_label.show()
@@ -454,38 +425,21 @@ class PosBillingPage(QWidget):
         self._cards.clear()
 
     def filter_packages(self, text: str) -> None:
-        query = text.strip().casefold()
-        plans = [
-            plan
-            for plan in self._plans
-            if query in plan.name.casefold()
-            or query in (plan.description or "").casefold()
-        ]
+        plans = self.presenter.filter_packages(text, self._plans)
         self.render_packages(plans)
 
     def select_plan(self, plan: PackagePlan) -> None:
         """Update selected package in the right-hand checkout panel."""
         self.selected_plan = plan
-        session_limit = (
-            f"{plan.max_check_in_sessions} buổi"
-            if plan.max_check_in_sessions
-            else "Không giới hạn"
-        )
-        pt_limit = (
-            f"{plan.total_pt_sessions} buổi"
-            if plan.total_pt_sessions
-            else "Không kèm PT"
-        )
+        summary = self.presenter.build_plan_summary(plan)
+        self.lbl_selected_name.setText(summary["name"])
+        self.lbl_selected_desc.setText(summary["description"])
+        self.lbl_dur_val.setText(summary["duration_text"])
+        self.lbl_gym_val.setText(summary["gym_sessions_text"])
+        self.lbl_pt_val.setText(summary["pt_sessions_text"])
+        self.lbl_sub_val.setText(summary["subtotal_text"])
+        self.lbl_total_val.setText(summary["total_text"])
 
-        self.lbl_selected_name.setText(plan.name)
-        self.lbl_selected_desc.setText(plan.description or "Gói tập niêm yết")
-        self.lbl_dur_val.setText(f"{plan.duration_days} ngày")
-        self.lbl_gym_val.setText(session_limit)
-        self.lbl_pt_val.setText(pt_limit)
-        self.lbl_sub_val.setText(f"{plan.price:,.0f} đ")
-        self.lbl_total_val.setText(f"{plan.price:,.0f} đ")
-
-        # Visual indicator update on cards
         for card in self._cards:
             is_this_card = getattr(card, "_plan_id", None) == plan.plan_id
             border_color = ACCENT_PRIMARY if is_this_card else BORDER_SUBTLE
@@ -501,119 +455,106 @@ class PosBillingPage(QWidget):
                 }}
             """)
 
+    def _build_package_card(self, plan: PackagePlan) -> QFrame:
+        card_data = self.presenter.build_package_card_data(plan)
+        card = QFrame()
+        card.setObjectName("packageCard")
+        card._plan_id = card_data["plan_id"]
+        card.setCursor(Qt.CursorShape.PointingHandCursor)
+        card.setStyleSheet(f"""
+            QFrame#packageCard {{
+                background-color: {CARD_BG};
+                border: 1px solid {BORDER_SUBTLE};
+                border-radius: 12px;
+            }}
+            QFrame#packageCard:hover {{
+                border-color: {ACCENT_PRIMARY};
+            }}
+        """)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(16, 14, 16, 14)
+        card_layout.setSpacing(8)
+
+        title_row = QHBoxLayout()
+        name = QLabel(card_data["name"])
+        name.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: bold;"
+        )
+        price = QLabel(card_data["price_text"])
+        price.setStyleSheet(
+            f"color: {STATUS_SUCCESS}; font-size: 16px; font-weight: bold;"
+        )
+        title_row.addWidget(name)
+        title_row.addStretch()
+        title_row.addWidget(price)
+        card_layout.addLayout(title_row)
+
+        detail = QLabel(card_data["description"])
+        detail.setWordWrap(True)
+        detail.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        card_layout.addWidget(detail)
+
+        chips_row = QHBoxLayout()
+        chips_row.setSpacing(6)
+
+        for chip_text, chip_color in (
+            (card_data["duration_chip"], ACCENT_PRIMARY),
+            (card_data["session_chip"], STATUS_SUCCESS),
+        ):
+            chip = QLabel(chip_text)
+            chip.setStyleSheet(f"""
+                color: {chip_color};
+                background-color: #0F172A;
+                font-size: 11px;
+                font-weight: bold;
+                border-radius: 4px;
+                padding: 3px 8px;
+            """)
+            chips_row.addWidget(chip)
+
+        if card_data["pt_chip"]:
+            pt_chip = QLabel(card_data["pt_chip"])
+            pt_chip.setStyleSheet(f"""
+                color: {STATUS_PT};
+                background-color: #0F172A;
+                font-size: 11px;
+                font-weight: bold;
+                border-radius: 4px;
+                padding: 3px 8px;
+            """)
+            chips_row.addWidget(pt_chip)
+
+        chips_row.addStretch()
+
+        btn_select = QPushButton("Chọn nạp hóa đơn ➔")
+        btn_select.setFixedHeight(30)
+        btn_select.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_select.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {INPUT_BG};
+                border: 1px solid {BORDER_SUBTLE};
+                border-radius: 6px;
+                color: {ACCENT_PRIMARY};
+                font-size: 11px;
+                font-weight: bold;
+                padding: 0 10px;
+            }}
+            QPushButton:hover {{
+                background-color: {ACCENT_PRIMARY};
+                color: #FFFFFF;
+            }}
+        """)
+        btn_select.clicked.connect(lambda _, p=plan: self.select_plan(p))
+        chips_row.addWidget(btn_select)
+
+        card_layout.addLayout(chips_row)
+        card.mousePressEvent = lambda e, p=plan: self.select_plan(p)
+        return card
+
     def render_packages(self, plans: List[PackagePlan]) -> None:
         self._clear_cards()
         for plan in plans:
-            session_limit = (
-                f"{plan.max_check_in_sessions} buổi Gym"
-                if plan.max_check_in_sessions
-                else "Gym không giới hạn"
-            )
-            card = QFrame()
-            card.setObjectName("packageCard")
-            card._plan_id = plan.plan_id
-            card.setCursor(Qt.CursorShape.PointingHandCursor)
-            card.setStyleSheet(f"""
-                QFrame#packageCard {{
-                    background-color: {CARD_BG};
-                    border: 1px solid {BORDER_SUBTLE};
-                    border-radius: 12px;
-                }}
-                QFrame#packageCard:hover {{
-                    border-color: {ACCENT_PRIMARY};
-                }}
-            """)
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(16, 14, 16, 14)
-            card_layout.setSpacing(8)
-
-            # Top Row: Name & Price
-            title_row = QHBoxLayout()
-            name = QLabel(plan.name)
-            name.setStyleSheet(
-                f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: bold;"
-            )
-            price = QLabel(f"{plan.price:,.0f} đ")
-            price.setStyleSheet(
-                f"color: {STATUS_SUCCESS}; font-size: 16px; font-weight: bold;"
-            )
-            title_row.addWidget(name)
-            title_row.addStretch()
-            title_row.addWidget(price)
-            card_layout.addLayout(title_row)
-
-            # Benefit Details
-            detail = QLabel(plan.description or "Gói tập niêm yết phòng gym")
-            detail.setWordWrap(True)
-            detail.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
-            card_layout.addWidget(detail)
-
-            # Chips Row
-            chips_row = QHBoxLayout()
-            chips_row.setSpacing(6)
-
-            dur_chip = QLabel(f"⏱ {plan.duration_days} ngày")
-            dur_chip.setStyleSheet(f"""
-                color: {ACCENT_PRIMARY};
-                background-color: #0F172A;
-                font-size: 11px;
-                font-weight: bold;
-                border-radius: 4px;
-                padding: 3px 8px;
-            """)
-            chips_row.addWidget(dur_chip)
-
-            sess_chip = QLabel(f"⚡ {session_limit}")
-            sess_chip.setStyleSheet(f"""
-                color: {STATUS_SUCCESS};
-                background-color: #0F172A;
-                font-size: 11px;
-                font-weight: bold;
-                border-radius: 4px;
-                padding: 3px 8px;
-            """)
-            chips_row.addWidget(sess_chip)
-
-            if getattr(plan, "total_pt_sessions", None):
-                pt_chip = QLabel(f"🏋️ {plan.total_pt_sessions} buổi PT")
-                pt_chip.setStyleSheet(f"""
-                    color: {STATUS_PT};
-                    background-color: #0F172A;
-                    font-size: 11px;
-                    font-weight: bold;
-                    border-radius: 4px;
-                    padding: 3px 8px;
-                """)
-                chips_row.addWidget(pt_chip)
-
-            chips_row.addStretch()
-
-            btn_select = QPushButton("Chọn nạp hóa đơn ➔")
-            btn_select.setFixedHeight(30)
-            btn_select.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_select.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {INPUT_BG};
-                    border: 1px solid {BORDER_SUBTLE};
-                    border-radius: 6px;
-                    color: {ACCENT_PRIMARY};
-                    font-size: 11px;
-                    font-weight: bold;
-                    padding: 0 10px;
-                }}
-                QPushButton:hover {{
-                    background-color: {ACCENT_PRIMARY};
-                    color: #FFFFFF;
-                }}
-            """)
-            btn_select.clicked.connect(lambda _, p=plan: self.select_plan(p))
-            chips_row.addWidget(btn_select)
-
-            card_layout.addLayout(chips_row)
-
-            # Clicking card also selects it
-            card.mousePressEvent = lambda e, p=plan: self.select_plan(p)
-
+            card = self._build_package_card(plan)
             self.pkg_layout.addWidget(card)
             self._cards.append(card)
 
@@ -623,20 +564,25 @@ class PosBillingPage(QWidget):
             self.pkg_layout.addWidget(empty)
         self.pkg_layout.addStretch()
 
-        # Auto-select the first plan if none selected
-        if plans and (self.selected_plan is None or self.selected_plan not in plans):
+        if plans and (
+            self.selected_plan is None or self.selected_plan not in plans
+        ):
             self.select_plan(plans[0])
 
     def _process_checkout(self) -> None:
         """Route checkout to member registration or confirmation."""
         if not self.selected_plan:
-            self.status_label.setText("Vui lòng chọn một gói tập trước khi thanh toán.")
+            self.status_label.setText(
+                "Vui lòng chọn một gói tập trước khi thanh toán."
+            )
             self.status_label.show()
             return
         self.open_registration(self.selected_plan.plan_id)
 
     def open_registration(self, plan_id: Optional[str] = None) -> None:
-        target_id = plan_id or (self.selected_plan.plan_id if self.selected_plan else None)
+        target_id = plan_id or (
+            self.selected_plan.plan_id if self.selected_plan else None
+        )
         dialog = RegisterMemberDialog(self, preferred_plan_id=target_id)
         if dialog.exec():
             self._load_packages()

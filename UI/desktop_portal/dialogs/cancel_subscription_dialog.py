@@ -6,7 +6,6 @@ from typing import Any, Dict, Optional
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -16,6 +15,10 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from desktop_portal.dialogs.base_form_dialog import BaseFormDialog
+from desktop_portal.presenters.dialog_presenters import (
+    CancelSubscriptionPresenter,
+)
 from exceptions import (
     DatabaseTransactionException,
     ValidationException,
@@ -31,7 +34,7 @@ from styles.color_tokens import (
 )
 
 
-class CancelSubscriptionDialog(QDialog):
+class CancelSubscriptionDialog(BaseFormDialog):
     """Confirm irreversible cancellation of a member subscription."""
 
     def __init__(
@@ -40,19 +43,20 @@ class CancelSubscriptionDialog(QDialog):
         parent=None,
         subscription_service: Optional[SubscriptionLifecycleService] = None,
     ) -> None:
-        super().__init__(parent)
-        self.member = member
-        self.subscription_service = (
-            subscription_service or SubscriptionLifecycleService()
+        super().__init__(
+            parent,
+            title="Xác nhận hủy đăng ký gói tập",
+            fixed_width=480,
+            boxed_error=False,
         )
+        self.presenter = CancelSubscriptionPresenter(
+            member, subscription_service=subscription_service
+        )
+        self.member = member
+        self.subscription_service = self.presenter.subscription_service
         self.result_data: Optional[Dict[str, Any]] = None
 
-        self.setWindowTitle("Xác nhận hủy đăng ký gói tập")
-        self.setFixedWidth(480)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(14)
+        layout = self._init_form_layout()
 
         title = QLabel("XÁC NHẬN HỦY ĐĂNG KÝ GÓI TẬP")
         title.setStyleSheet(
@@ -143,12 +147,6 @@ class CancelSubscriptionDialog(QDialog):
         )
         layout.addWidget(self.txt_reason)
 
-        self.lbl_error = QLabel()
-        self.lbl_error.setWordWrap(True)
-        self.lbl_error.setStyleSheet(
-            f"color: {STATUS_DANGER}; font-size: 12px; font-weight: 500;"
-        )
-        self.lbl_error.hide()
         layout.addWidget(self.lbl_error)
 
         btn_row = QHBoxLayout()
@@ -171,28 +169,20 @@ class CancelSubscriptionDialog(QDialog):
         layout.addLayout(btn_row)
 
     def confirm_cancel(self) -> None:
-        """Submit subscription cancellation request via SubscriptionLifecycleService."""
-        self.lbl_error.clear()
-        self.lbl_error.hide()
-
-        sub_id = str(self.member.get("subscription_id", "") or "")
-        reason = self.txt_reason.toPlainText().strip()
+        """Submit subscription cancellation request via presenter."""
+        self._clear_error()
 
         try:
-            self.result_data = self.subscription_service.cancel_subscription(
-                subscription_id=sub_id,
-                reason=reason,
+            self.result_data = self.presenter.confirm_cancel(
+                self.txt_reason.toPlainText()
             )
         except (ValidationException, DatabaseTransactionException) as err:
-            self.lbl_error.setText(str(err))
-            self.lbl_error.show()
+            self._show_error(str(err))
             return
 
-        member_name = self.member.get("name", "")
-        pkg_name = self.member.get("package_name", "gói tập")
         QMessageBox.information(
             self,
             "Thành Công",
-            f"Đã hủy gói {pkg_name} của hội viên {member_name} thành công.",
+            self.presenter.format_success_message(),
         )
         self.accept()

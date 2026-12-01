@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
 from PyQt6.QtCore import Qt
@@ -32,6 +31,7 @@ from desktop_portal.dialogs.freeze_subscription_dialog import (
 from desktop_portal.dialogs.member_detail_dialog import MemberDetailDialog
 from desktop_portal.dialogs.register_member_dialog import RegisterMemberDialog
 from desktop_portal.dialogs.renew_upgrade_dialog import RenewUpgradeDialog
+from desktop_portal.presenters.members_presenter import MembersPresenter
 from exceptions import DatabaseTransactionException
 from repositories.subscription_repository import SubscriptionRepository
 from services.invoice_service import InvoiceService
@@ -45,6 +45,7 @@ from styles.color_tokens import (
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
+from utils.date_formatter import format_date
 
 
 class MembersPage(QWidget):
@@ -59,19 +60,17 @@ class MembersPage(QWidget):
         invoice_service: Optional[InvoiceService] = None,
     ) -> None:
         super().__init__(parent)
-        self.subscription_repo = subscription_repo or SubscriptionRepository()
-        self.invoice_service = invoice_service or InvoiceService()
-        self.account_service = account_service or MemberAccountService(
-            sub_repo=self.subscription_repo,
-            invoice_service=self.invoice_service,
+        self.presenter = MembersPresenter(
+            view=self,
+            subscription_repo=subscription_repo,
+            account_service=account_service,
+            subscription_service=subscription_service,
+            invoice_service=invoice_service,
         )
-        self.subscription_service = (
-            subscription_service
-            or SubscriptionLifecycleService(
-                sub_repo=self.subscription_repo,
-                invoice_service=self.invoice_service,
-            )
-        )
+        self.subscription_repo = self.presenter.subscription_repo
+        self.invoice_service = self.presenter.invoice_service
+        self.account_service = self.presenter.account_service
+        self.subscription_service = self.presenter.subscription_service
         self._members: List[Dict[str, Any]] = []
         self._skip_next_show = True
 
@@ -103,7 +102,6 @@ class MembersPage(QWidget):
         header.addWidget(add_button)
         main_layout.addLayout(header)
 
-        # Search Bar & Status Segmented Filters (1:1 with MembersPage.xaml)
         filter_row = QHBoxLayout()
         filter_row.setSpacing(16)
 
@@ -115,7 +113,6 @@ class MembersPage(QWidget):
         self.txt_search.textChanged.connect(self.filter_table)
         filter_row.addWidget(self.txt_search, 1)
 
-        # Status filter buttons
         self._filter_tag = "ALL"
         self._filter_buttons: Dict[str, QPushButton] = {}
         filters_box = QHBoxLayout()
@@ -144,7 +141,6 @@ class MembersPage(QWidget):
         filter_row.addLayout(filters_box)
         main_layout.addLayout(filter_row)
 
-        # Compatibility proxy for cbo_status if referenced externally
         self.cbo_status = QComboBox()
         self.cbo_status.addItems([
             "Tất cả trạng thái", "Đang hoạt động", "Hết hạn", "Hết lượt",
@@ -194,7 +190,7 @@ class MembersPage(QWidget):
     def _set_filter(self, tag: str) -> None:
         self._filter_tag = tag
         for btn_tag, btn in self._filter_buttons.items():
-            is_active = (btn_tag == tag)
+            is_active = btn_tag == tag
             btn.setProperty("active", is_active)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
@@ -202,95 +198,84 @@ class MembersPage(QWidget):
 
     @staticmethod
     def _format_date(value: Any) -> str:
-        if isinstance(value, (date, datetime)):
-            return value.strftime("%Y-%m-%d")
-        return str(value) if value else "—"
+        return format_date(value)
 
     @classmethod
     def _to_member_view(cls, row: Dict[str, Any]) -> Dict[str, Any]:
-        today = date.today()
-        user_status = row.get("user_status")
-        subscription_status = row.get("subscription_status")
-        end_date = row.get("end_date")
-        if isinstance(end_date, datetime):
-            end_date = end_date.date()
-        elif isinstance(end_date, str):
-            end_date = date.fromisoformat(end_date[:10])
-
-        if user_status != "ACTIVE":
-            status = "Tạm khóa"
-        elif not row.get("subscription_id"):
-            status = "Chưa đăng ký"
-        elif subscription_status == "FROZEN":
-            status = "Đang bảo lưu"
-        elif subscription_status == "CANCELLED":
-            status = "Đã hủy"
-        elif (
-            subscription_status == "ACTIVE"
-            and row.get("remaining_check_in_sessions") is not None
-            and row.get("remaining_check_in_sessions") <= 0
-        ):
-            status = "Hết lượt"
-        elif (
-            subscription_status == "ACTIVE"
-            and (not end_date or end_date >= today)
-            and (
-                row.get("remaining_check_in_sessions") is None
-                or row.get("remaining_check_in_sessions") > 0
-            )
-        ):
-            status = "Đang hoạt động"
-        else:
-            status = "Hết hạn"
-
-        return {
-            "code": row.get("username") or "—",
-            "name": row.get("full_name") or "—",
-            "phone": row.get("phone") or "—",
-            "email": row.get("email") or "",
-            "gender": row.get("gender"),
-            "subscription_id": row.get("subscription_id"),
-            "subscription_status": subscription_status,
-            "package_name": row.get("plan_name") or "Chưa đăng ký",
-            "start_date": cls._format_date(row.get("start_date")),
-            "expiry_date": cls._format_date(end_date),
-            "freeze_start_date": cls._format_date(
-                row.get("freeze_start_date")
-            ),
-            "freeze_end_date": cls._format_date(row.get("freeze_end_date")),
-            "status": status,
-            "sessions_left": row.get("remaining_pt_sessions"),
-            "check_ins_left": row.get("remaining_check_in_sessions"),
-            "pt_assigned": row.get("assigned_pt_id"),
-            "qr_code": row.get("qr_code"),
-            "weight": None,
-            "height": None,
-            "body_fat": None,
-            "muscle_mass": None,
-        }
+        return MembersPresenter.to_member_view(row)
 
     def _load_members(self) -> None:
         try:
-            if (
-                hasattr(self.subscription_repo, "sync_scheduled_freezes")
-                and hasattr(self.subscription_service, "sync_due_freezes")
-            ):
-                self.subscription_service.sync_due_freezes()
-            rows = self.subscription_repo.get_member_summaries()
+            self._members = self.presenter.load_members()
         except DatabaseTransactionException as err:
             self.status_label.setText(str(err))
             self.status_label.show()
             return
 
-        self._members = [self._to_member_view(row) for row in rows]
         self.status_label.clear()
         self.status_label.hide()
         self.filter_table()
+
+    def _build_action_cell(
+        self, member: Dict[str, Any], action_state: Dict[str, Any]
+    ) -> QWidget:
+        btn_renew = QPushButton("Gia hạn / Nâng cấp")
+        btn_renew.setProperty("tableAction", True)
+        btn_renew.setProperty("actionVariant", "success")
+        btn_renew.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_renew.clicked.connect(
+            lambda ch, m=member: self.open_renew_upgrade_dialog(m)
+        )
+
+        btn_edit = QPushButton("Sửa")
+        btn_edit.setProperty("tableAction", True)
+        btn_edit.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_edit.clicked.connect(
+            lambda ch, m=member: self.open_edit_dialog(m)
+        )
+
+        btn_freeze = QPushButton("Bảo lưu")
+        btn_freeze.setProperty("tableAction", True)
+        btn_freeze.setProperty("actionVariant", "warning")
+        btn_freeze.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_freeze.setEnabled(action_state["can_freeze"])
+        if action_state["freeze_tooltip"]:
+            btn_freeze.setToolTip(action_state["freeze_tooltip"])
+        btn_freeze.clicked.connect(
+            lambda ch, m=member: self.open_freeze_dialog(m)
+        )
+
+        btn_cancel = QPushButton("Hủy gói")
+        btn_cancel.setProperty("tableAction", True)
+        btn_cancel.setProperty("actionVariant", "danger")
+        btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_cancel.setEnabled(action_state["can_cancel"])
+        if action_state["cancel_tooltip"]:
+            btn_cancel.setToolTip(action_state["cancel_tooltip"])
+        btn_cancel.clicked.connect(
+            lambda ch, m=member: self.open_cancel_dialog(m)
+        )
+
+        action_widget = QWidget()
+        action_widget.btn_renew = btn_renew
+        action_widget.btn_edit = btn_edit
+        action_widget.btn_freeze = btn_freeze
+        action_widget.btn_cancel = btn_cancel
+        action_layout = QHBoxLayout(action_widget)
+        action_layout.setContentsMargins(4, 2, 4, 2)
+        action_layout.setSpacing(6)
+        action_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        action_layout.addWidget(btn_renew)
+        action_layout.addWidget(btn_edit)
+        action_layout.addWidget(btn_freeze)
+        action_layout.addWidget(btn_cancel)
+        return action_widget
 
     def render_table(self, members: List[Dict[str, Any]]) -> None:
         self._displayed_members = members
         self.table.setRowCount(len(members))
         for row_index, member in enumerate(members):
+            action_state = self.presenter.get_row_action_state(member)
             values = (
                 member["code"],
                 member["name"],
@@ -306,114 +291,27 @@ class MembersPage(QWidget):
                         color = STATUS_SUCCESS
                     elif member["status"] == "Đang bảo lưu":
                         color = "#FBBF24"
-                        freeze_end = member.get("freeze_end_date")
-                        if freeze_end not in (None, "—"):
-                            item.setToolTip(
-                                f"Tự động mở lại vào ngày {freeze_end}"
-                            )
+                        if action_state["status_tooltip"]:
+                            item.setToolTip(action_state["status_tooltip"])
                     else:
                         color = STATUS_DANGER
                     item.setForeground(QColor(color))
                 self.table.setItem(row_index, column, item)
 
-            sub_status = member.get("subscription_status")
-            freeze_start = member.get("freeze_start_date")
-            freeze_end = member.get("freeze_end_date")
-
-            btn_renew = QPushButton("Gia hạn / Nâng cấp")
-            btn_renew.setProperty("tableAction", True)
-            btn_renew.setProperty("actionVariant", "success")
-            btn_renew.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_renew.clicked.connect(
-                lambda ch, m=member: self.open_renew_upgrade_dialog(m)
+            self.table.setCellWidget(
+                row_index, 6, self._build_action_cell(member, action_state)
             )
-
-            btn_edit = QPushButton("Sửa")
-            btn_edit.setProperty("tableAction", True)
-            btn_edit.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_edit.clicked.connect(
-                lambda ch, m=member: self.open_edit_dialog(m)
-            )
-
-            btn_freeze = QPushButton("Bảo lưu")
-            btn_freeze.setProperty("tableAction", True)
-            btn_freeze.setProperty("actionVariant", "warning")
-            btn_freeze.setCursor(Qt.CursorShape.PointingHandCursor)
-            can_freeze = (
-                sub_status == "ACTIVE" and freeze_start in (None, "—")
-            )
-            btn_freeze.setEnabled(can_freeze)
-            if not can_freeze:
-                if sub_status == "FROZEN":
-                    end_text = freeze_end or "—"
-                    btn_freeze.setToolTip(
-                        f"Đang bảo lưu đến {end_text} (tự động mở lại)"
-                    )
-                elif sub_status == "ACTIVE":
-                    btn_freeze.setToolTip(
-                        f"Đã hẹn bảo lưu: {freeze_start} → {freeze_end}"
-                    )
-                else:
-                    btn_freeze.setToolTip(
-                        "Chỉ bảo lưu được gói đang hoạt động"
-                    )
-            btn_freeze.clicked.connect(
-                lambda ch, m=member: self.open_freeze_dialog(m)
-            )
-
-            btn_cancel = QPushButton("Hủy gói")
-            btn_cancel.setProperty("tableAction", True)
-            btn_cancel.setProperty("actionVariant", "danger")
-            btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
-            can_cancel = sub_status in ("ACTIVE", "FROZEN")
-            btn_cancel.setEnabled(can_cancel)
-            if not can_cancel:
-                btn_cancel.setToolTip("Không có gói hoạt động để hủy")
-            btn_cancel.clicked.connect(
-                lambda ch, m=member: self.open_cancel_dialog(m)
-            )
-
-            action_widget = QWidget()
-            action_widget.btn_renew = btn_renew
-            action_widget.btn_edit = btn_edit
-            action_widget.btn_freeze = btn_freeze
-            action_widget.btn_cancel = btn_cancel
-            action_layout = QHBoxLayout(action_widget)
-            action_layout.setContentsMargins(4, 2, 4, 2)
-            action_layout.setSpacing(6)
-            action_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            action_layout.addWidget(btn_renew)
-            action_layout.addWidget(btn_edit)
-            action_layout.addWidget(btn_freeze)
-            action_layout.addWidget(btn_cancel)
-            self.table.setCellWidget(row_index, 6, action_widget)
 
     def _on_cell_double_clicked(self, row: int, _col: int) -> None:
         if 0 <= row < len(self._displayed_members):
             self.open_detail_dialog(self._displayed_members[row])
 
     def filter_table(self) -> None:
-        query = self.txt_search.text().strip().casefold()
-        tag_status_map = {
-            "ALL": None,
-            "ACTIVE": "Đang hoạt động",
-            "FROZEN": "Đang bảo lưu",
-            "EXPIRED": "Hết hạn",
-        }
-        target_status = tag_status_map.get(self._filter_tag)
-
-        filtered = [
-            member
-            for member in self._members
-            if (
-                target_status is None
-                or member["status"] == target_status
-            )
-            and any(
-                query in str(member[key]).casefold()
-                for key in ("name", "code", "phone")
-            )
-        ]
+        filtered = self.presenter.filter_members(
+            self._members,
+            filter_tag=self._filter_tag,
+            query=self.txt_search.text(),
+        )
         self.render_table(filtered)
 
     def open_register_dialog(self) -> None:
@@ -450,30 +348,14 @@ class MembersPage(QWidget):
             self._load_members()
 
     def open_renew_upgrade_dialog(self, member: Dict[str, Any]) -> None:
-        status = member.get("status")
-        sub_id = member.get("subscription_id")
-        sub_status = member.get("subscription_status")
-        if (
-            status == "Tạm khóa"
-            or not sub_id
-            or sub_status not in ("ACTIVE", "EXPIRED")
-        ):
-            if status == "Tạm khóa":
-                reason = "Tài khoản hội viên đang bị tạm khóa."
-            elif not sub_id:
-                reason = "Hội viên chưa có gói tập nào."
-            elif sub_status == "FROZEN":
-                reason = "Gói tập hiện tại đang ở trạng thái bảo lưu."
-            elif sub_status == "CANCELLED":
-                reason = "Gói tập hiện tại đã bị hủy."
-            else:
-                reason = "Trạng thái gói tập hiện tại không hợp lệ."
+        eligible, denial_message = self.presenter.check_renew_eligibility(
+            member
+        )
+        if not eligible:
             QMessageBox.warning(
                 self,
                 "Không Đủ Điều Kiện",
-                f"{reason}\n"
-                "Vui lòng sử dụng '+ Đăng Ký Hội Viên Mới' "
-                "để tạo gói mới.",
+                denial_message or "",
             )
             return
 

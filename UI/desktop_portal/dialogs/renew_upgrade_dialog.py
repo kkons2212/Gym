@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
-from PyQt6.QtCore import QObject, QRunnable, QThreadPool, pyqtSignal
+from PyQt6.QtCore import QThreadPool
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -21,13 +20,15 @@ from PyQt6.QtWidgets import (
 )
 
 from constants import PaymentMethod
+from desktop_portal.dialogs.base_form_dialog import BaseFormDialog
+from desktop_portal.dialogs.qr_task import QrGenerationTask
 from desktop_portal.dialogs.vietqr_dialog import VietQrPaymentDialog
+from desktop_portal.presenters.dialog_presenters import RenewUpgradePresenter
 from exceptions import (
     DatabaseTransactionException,
     PackageNotFoundException,
     ValidationException,
 )
-from models.package_plan import PackagePlan
 from repositories.package_plan_repository import PackagePlanRepository
 from services.invoice_service import InvoiceService
 from services.subscription_lifecycle_service import (
@@ -39,37 +40,13 @@ from styles.color_tokens import (
     ACCENT_PRIMARY,
     BORDER_SUBTLE,
     LAYER_BG,
-    STATUS_DANGER,
     STATUS_SUCCESS,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
 
 
-class _QrSignals(QObject):
-    finished = pyqtSignal(bool, str)
-
-
-class _QrGenerationTask(QRunnable):
-    """Background task generating VietQR payload off the UI thread."""
-
-    def __init__(
-        self, service: VietQrService, amount: int, invoice_code: str
-    ) -> None:
-        super().__init__()
-        self.service = service
-        self.amount = amount
-        self.invoice_code = invoice_code
-        self.signals = _QrSignals()
-
-    def run(self) -> None:
-        success, result = self.service.generate_qr_payment(
-            self.amount, self.invoice_code
-        )
-        self.signals.finished.emit(success, result)
-
-
-class RenewUpgradeDialog(QDialog):
+class RenewUpgradeDialog(BaseFormDialog):
     """Collect renew/upgrade selection, show live quote, and process pay."""
 
     MONTH_OPTIONS = (
@@ -89,32 +66,29 @@ class RenewUpgradeDialog(QDialog):
         plan_repo: Optional[PackagePlanRepository] = None,
         vietqr_service: Optional[VietQrService] = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(
+            parent,
+            title="Gia Hạn / Nâng Cấp Gói Tập",
+            fixed_width=520,
+            boxed_error=False,
+        )
+        self.presenter = RenewUpgradePresenter(
+            member,
+            subscription_service=subscription_service,
+            invoice_service=invoice_service,
+            plan_repo=plan_repo,
+            vietqr_service=vietqr_service,
+        )
         self.member = member
-        self.invoice_service = invoice_service or InvoiceService()
-        self.subscription_service = (
-            subscription_service
-            or SubscriptionLifecycleService(
-                invoice_service=self.invoice_service
-            )
-        )
-        self.plan_repo = (
-            plan_repo
-            or getattr(self.subscription_service, "plan_repo", None)
-            or PackagePlanRepository()
-        )
-        self.vietqr_service = vietqr_service or VietQrService()
+        self.invoice_service = self.presenter.invoice_service
+        self.subscription_service = self.presenter.subscription_service
+        self.plan_repo = self.presenter.plan_repo
+        self.vietqr_service = self.presenter.vietqr_service
         self.result_data: Optional[Dict[str, Any]] = None
-        self._is_submitting = False
-        self._qr_task: Optional[_QrGenerationTask] = None
+        self._qr_task: Optional[QrGenerationTask] = None
         self._current_quote: Optional[Dict[str, Any]] = None
 
-        self.setWindowTitle("Gia Hạn / Nâng Cấp Gói Tập")
-        self.setFixedWidth(520)
-
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(24, 20, 24, 20)
-        main_layout.setSpacing(14)
+        main_layout = self._init_form_layout()
 
         title = QLabel("GIA HẠN / NÂNG CẤP GÓI TẬP")
         title.setStyleSheet(
@@ -128,12 +102,6 @@ class RenewUpgradeDialog(QDialog):
         main_layout.addWidget(self._build_payment_summary_card())
         self._build_payment_method_section(main_layout)
 
-        self.lbl_error = QLabel()
-        self.lbl_error.setWordWrap(True)
-        self.lbl_error.setStyleSheet(
-            f"color: {STATUS_DANGER}; font-size: 12px; font-weight: 500;"
-        )
-        self.lbl_error.hide()
         main_layout.addWidget(self.lbl_error)
 
         btn_layout = QHBoxLayout()
@@ -150,6 +118,20 @@ class RenewUpgradeDialog(QDialog):
         btn_layout.addWidget(self.btn_cancel)
         btn_layout.addWidget(self.btn_confirm)
         main_layout.addLayout(btn_layout)
+
+        self._configure_busy_controls(
+            widgets=[
+                self.btn_cancel,
+                self.rb_renew,
+                self.rb_upgrade,
+                self.cbo_months,
+                self.rb_cash,
+                self.rb_vietqr,
+            ],
+            submit_button=self.btn_confirm,
+            busy_text="Đang xử lý…",
+            idle_text="Xác Nhận Thanh Toán",
+        )
 
         self._load_upgrade_plans()
         self._on_mode_changed()
@@ -184,7 +166,7 @@ class RenewUpgradeDialog(QDialog):
         lbl_expiry.setStyleSheet(
             f"color: {TEXT_SECONDARY}; font-size: 12px;"
         )
-        lbl_sessions = QLabel(self._format_remaining_sessions())
+        lbl_sessions = QLabel(self.presenter.format_remaining_sessions())
         lbl_sessions.setStyleSheet(
             f"color: {STATUS_SUCCESS}; font-size: 12px;"
         )
@@ -193,20 +175,6 @@ class RenewUpgradeDialog(QDialog):
         row2.addWidget(lbl_sessions)
         layout.addLayout(row2)
         return card
-
-    def _format_remaining_sessions(self) -> str:
-        check_ins = self.member.get("check_ins_left")
-        if check_ins is None:
-            check_ins = self.member.get("remaining_sessions")
-        pt_left = self.member.get("sessions_left")
-
-        if check_ins is None:
-            base = "Không giới hạn lượt"
-        else:
-            base = f"Còn {check_ins} lượt"
-        if pt_left is not None and int(pt_left) > 0:
-            return f"{base} | {pt_left} PT"
-        return base
 
     def _build_mode_section(self, parent_layout: QVBoxLayout) -> None:
         lbl = QLabel("Chọn hình thức thực hiện:")
@@ -322,32 +290,11 @@ class RenewUpgradeDialog(QDialog):
         row.addStretch()
         parent_layout.addLayout(row)
 
-    def _resolve_current_price(
-        self, active_plans: List[PackagePlan]
-    ) -> float:
-        sub_id = str(self.member.get("subscription_id") or "")
-        sub_repo = getattr(self.subscription_service, "sub_repo", None)
-        if sub_repo and sub_id:
-            try:
-                sub = sub_repo.get_by_id(sub_id)
-                if sub is not None:
-                    cur = self.plan_repo.get_by_id(sub.plan_id)
-                    if cur is not None:
-                        return float(cur.price)
-            except Exception:
-                pass
-
-        pkg_name = self.member.get("package_name")
-        for plan in active_plans:
-            if plan.name == pkg_name:
-                return float(plan.price)
-        return float(self.member.get("package_price") or 0.0)
-
     def _load_upgrade_plans(self) -> None:
         self.cbo_plans.blockSignals(True)
         self.cbo_plans.clear()
         try:
-            active_plans = self.plan_repo.get_active_plans()
+            upgrade_plans = self.presenter.get_upgrade_plans()
         except DatabaseTransactionException as err:
             self.cbo_plans.addItem("Không tải được danh sách gói", None)
             self.cbo_plans.setEnabled(False)
@@ -355,10 +302,6 @@ class RenewUpgradeDialog(QDialog):
             self.cbo_plans.blockSignals(False)
             return
 
-        current_price = self._resolve_current_price(active_plans)
-        upgrade_plans = [
-            p for p in active_plans if float(p.price) > current_price
-        ]
         if not upgrade_plans:
             self.cbo_plans.addItem(
                 "Không có gói cao hơn để nâng cấp", None
@@ -388,7 +331,6 @@ class RenewUpgradeDialog(QDialog):
         months = int(self.cbo_months.currentData() or 1)
         new_plan_id = None if is_renew else self.cbo_plans.currentData()
         return {
-            "subscription_id": str(self.member.get("subscription_id") or ""),
             "mode": mode,
             "months": months,
             "new_plan_id": new_plan_id,
@@ -396,86 +338,44 @@ class RenewUpgradeDialog(QDialog):
 
     def update_quote(self) -> None:
         args = self._current_mode_args()
-        if args["mode"] == "UPGRADE" and not args["new_plan_id"]:
-            self._current_quote = None
-            self.lbl_amount.setText("0 đ")
-            self.lbl_explanation.setText(
-                "Không có gói tập cao hơn để nâng cấp."
-            )
-            self.lbl_new_expiry.setText("Hạn mới dự kiến: —")
+        quote_view = self.presenter.calculate_quote(**args)
+        self._current_quote = quote_view["quote"]
+        self.lbl_amount.setText(quote_view["amount_text"])
+        self.lbl_new_expiry.setText(quote_view["new_expiry_text"])
+
+        if not quote_view["valid"]:
+            if quote_view["error_message"]:
+                self._show_error(quote_view["error_message"])
+            else:
+                self.lbl_explanation.setText(quote_view["explanation_text"])
             self.btn_confirm.setEnabled(False)
             return
 
-        try:
-            quote = self.subscription_service.calculate_renew_or_upgrade_quote(
-                **args
-            )
-        except (
-            ValidationException,
-            PackageNotFoundException,
-            DatabaseTransactionException,
-        ) as err:
-            self._current_quote = None
-            self._show_error(str(err))
-            self.lbl_amount.setText("0 đ")
-            self.lbl_new_expiry.setText("Hạn mới dự kiến: —")
-            self.btn_confirm.setEnabled(False)
-            return
-
-        self._current_quote = quote
         self._clear_error()
-        self.lbl_amount.setText(f"{int(quote['amount']):,} đ")
-        self.lbl_explanation.setText(str(quote.get("explanation") or ""))
-        end_val = quote.get("new_end_date")
-        if isinstance(end_val, (date, datetime)):
-            end_str = end_val.strftime("%Y-%m-%d")
-        else:
-            end_str = str(end_val or "—")
-        self.lbl_new_expiry.setText(f"Hạn mới dự kiến: {end_str}")
+        self.lbl_explanation.setText(quote_view["explanation_text"])
         self.btn_confirm.setEnabled(True)
 
-    def _show_error(self, message: str) -> None:
-        self.lbl_error.setText(message)
-        self.lbl_error.show()
-
-    def _clear_error(self) -> None:
-        self.lbl_error.clear()
-        self.lbl_error.hide()
-
     def _set_busy(self, busy: bool) -> None:
-        self._is_submitting = busy
-        self.btn_confirm.setEnabled(not busy)
-        self.btn_cancel.setEnabled(not busy)
-        self.rb_renew.setEnabled(not busy)
-        self.rb_upgrade.setEnabled(not busy)
-        self.cbo_months.setEnabled(not busy)
+        super()._set_busy(busy)
         if self.cbo_plans.count() > 0 and self.cbo_plans.currentData():
             self.cbo_plans.setEnabled(not busy)
-        self.rb_cash.setEnabled(not busy)
-        self.rb_vietqr.setEnabled(not busy)
-        self.btn_confirm.setText(
-            "Đang xử lý…" if busy else "Xác Nhận Thanh Toán"
-        )
 
     def submit_payment(self) -> None:
         if self._is_submitting:
             return
         self._clear_error()
         args = self._current_mode_args()
-        try:
-            quote = self.subscription_service.calculate_renew_or_upgrade_quote(
-                **args
-            )
-        except (
-            ValidationException,
-            PackageNotFoundException,
-            DatabaseTransactionException,
-        ) as err:
-            self._show_error(str(err))
+        quote_view = self.presenter.calculate_quote(**args)
+        if not quote_view["valid"]:
+            if quote_view["error_message"]:
+                self._show_error(quote_view["error_message"])
+            else:
+                self._show_error(quote_view["explanation_text"])
             self.lbl_amount.setText("0 đ")
             self.btn_confirm.setEnabled(False)
             return
 
+        quote = quote_view["quote"]
         amount = int(quote["amount"])
         if self.rb_cash.isChecked():
             self._set_busy(True)
@@ -487,9 +387,12 @@ class RenewUpgradeDialog(QDialog):
             self._persist_operation(PaymentMethod.VIETQR.value, None)
             return
 
-        invoice_code = self.invoice_service.generate_invoice_code()
+        req = self.presenter.create_vietqr_request(quote)
+        invoice_code = req["invoice_code"]
         self._set_busy(True)
-        task = _QrGenerationTask(self.vietqr_service, amount, invoice_code)
+        task = QrGenerationTask(
+            self.vietqr_service, req["amount"], invoice_code
+        )
         task.signals.finished.connect(
             lambda ok, payload: self._on_qr_ready(
                 ok, payload, quote, invoice_code
@@ -538,8 +441,7 @@ class RenewUpgradeDialog(QDialog):
     ) -> None:
         args = self._current_mode_args()
         try:
-            result = self.subscription_service.renew_or_upgrade_subscription(
-                subscription_id=args["subscription_id"],
+            result = self.presenter.persist_operation(
                 mode=args["mode"],
                 payment_method=payment_method,
                 months=args["months"],
@@ -561,27 +463,8 @@ class RenewUpgradeDialog(QDialog):
         self.accept()
 
     def _show_success(self, result: Dict[str, Any]) -> None:
-        plan = result.get("plan")
-        plan_name = getattr(plan, "name", "") or "gói tập"
-        end_val = result.get("new_end_date")
-        if isinstance(end_val, (date, datetime)):
-            end_str = end_val.strftime("%Y-%m-%d")
-        else:
-            end_str = str(end_val or "—")
         QMessageBox.information(
             self,
             "Thành Công",
-            f"Thao tác thành công! Gói {plan_name} có hiệu lực đến "
-            f"{end_str}.",
+            self.presenter.format_success_message(result),
         )
-
-    def reject(self) -> None:
-        if self._is_submitting:
-            return
-        super().reject()
-
-    def closeEvent(self, event) -> None:
-        if self._is_submitting:
-            event.ignore()
-            return
-        super().closeEvent(event)

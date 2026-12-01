@@ -2,22 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
 from typing import Any, Dict, Optional
 
 from PyQt6.QtCore import QDate, Qt
 from PyQt6.QtWidgets import (
     QDateEdit,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
     QVBoxLayout,
-    QWidget,
 )
 
+from desktop_portal.dialogs.base_form_dialog import BaseFormDialog
+from desktop_portal.presenters.dialog_presenters import (
+    FreezeSubscriptionPresenter,
+)
 from exceptions import (
     DatabaseTransactionException,
     ValidationException,
@@ -28,13 +29,12 @@ from services.subscription_lifecycle_service import (
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     CARD_BG,
-    STATUS_DANGER,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
 
 
-class FreezeSubscriptionDialog(QDialog):
+class FreezeSubscriptionDialog(BaseFormDialog):
     """Collect freeze date range and reason, showing projected expiry."""
 
     def __init__(
@@ -43,19 +43,20 @@ class FreezeSubscriptionDialog(QDialog):
         parent=None,
         subscription_service: Optional[SubscriptionLifecycleService] = None,
     ) -> None:
-        super().__init__(parent)
-        self.member = member
-        self.subscription_service = (
-            subscription_service or SubscriptionLifecycleService()
+        super().__init__(
+            parent,
+            title="Bảo Lưu Gói Tập Hội Viên",
+            fixed_width=480,
+            boxed_error=False,
         )
+        self.presenter = FreezeSubscriptionPresenter(
+            member, subscription_service=subscription_service
+        )
+        self.member = member
+        self.subscription_service = self.presenter.subscription_service
         self.result_data: Optional[Dict[str, Any]] = None
 
-        self.setWindowTitle("Bảo Lưu Gói Tập Hội Viên")
-        self.setFixedWidth(480)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(14)
+        layout = self._init_form_layout()
 
         title = QLabel("BẢO LƯU GÓI TẬP HỘI VIÊN")
         title.setStyleSheet(
@@ -152,12 +153,6 @@ class FreezeSubscriptionDialog(QDialog):
         proj_layout.addWidget(self.lbl_auto_unfreeze)
         layout.addWidget(proj_card)
 
-        self.lbl_error = QLabel()
-        self.lbl_error.setWordWrap(True)
-        self.lbl_error.setStyleSheet(
-            f"color: {STATUS_DANGER}; font-size: 12px; font-weight: 500;"
-        )
-        self.lbl_error.hide()
         layout.addWidget(self.lbl_error)
 
         btn_row = QHBoxLayout()
@@ -182,73 +177,28 @@ class FreezeSubscriptionDialog(QDialog):
         self.dp_end.dateChanged.connect(self.update_projection)
         self.update_projection()
 
-    def _wrap_field(self, label_text: str, field: QWidget) -> QWidget:
-        container = QWidget()
-        box = QVBoxLayout(container)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(4)
-        lbl = QLabel(label_text)
-        lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
-        box.addWidget(lbl)
-        box.addWidget(field)
-        return container
-
     def update_projection(self) -> None:
         """Recalculate frozen days and projected expiry from date pickers."""
-        start_qdate = self.dp_start.date()
-        end_qdate = self.dp_end.date()
-        days = start_qdate.daysTo(end_qdate)
-
-        if days <= 0:
-            self.lbl_days_frozen.setText(
-                "Số ngày bảo lưu: 0 ngày "
-                "(Ngày tập lại phải sau ngày bắt đầu)"
-            )
-            self.lbl_projected_end.setText("Hạn mới dự kiến: ...")
-            self.lbl_auto_unfreeze.setText("Tự động mở lại vào ngày: ...")
-            return
-
-        self.lbl_days_frozen.setText(f"Số ngày bảo lưu: {days} ngày")
-
-        raw_expiry = self.member.get("expiry_date")
-        projected_str = "..."
-        if isinstance(raw_expiry, date):
-            projected_str = (raw_expiry + timedelta(days=days)).isoformat()
-        elif isinstance(raw_expiry, str):
-            text = raw_expiry.strip()
-            if text and text != "—":
-                try:
-                    parsed = date.fromisoformat(text)
-                    projected_str = (
-                        parsed + timedelta(days=days)
-                    ).isoformat()
-                except ValueError:
-                    projected_str = "..."
-
-        self.lbl_projected_end.setText(
-            f"Hạn mới dự kiến: {projected_str}"
+        projection = self.presenter.calculate_projection(
+            start_date=self.dp_start.date().toPyDate(),
+            end_date=self.dp_end.date().toPyDate(),
         )
-        auto_unfreeze = end_qdate.toString("dd/MM/yyyy")
-        self.lbl_auto_unfreeze.setText(
-            f"Tự động mở lại vào ngày: {auto_unfreeze}"
-        )
+        self.lbl_days_frozen.setText(projection["days_text"])
+        self.lbl_projected_end.setText(projection["projected_end_text"])
+        self.lbl_auto_unfreeze.setText(projection["auto_unfreeze_text"])
 
     def confirm_freeze(self) -> None:
-        """Submit subscription freeze request through SubscriptionLifecycleService."""
-        self.lbl_error.clear()
-        self.lbl_error.hide()
+        """Submit subscription freeze request through presenter."""
+        self._clear_error()
 
-        sub_id = str(self.member.get("subscription_id", "") or "")
         try:
-            self.result_data = self.subscription_service.freeze_subscription(
-                subscription_id=sub_id,
-                freeze_start_date=self.dp_start.date().toPyDate(),
-                freeze_end_date=self.dp_end.date().toPyDate(),
+            self.result_data = self.presenter.confirm_freeze(
+                start_date=self.dp_start.date().toPyDate(),
+                end_date=self.dp_end.date().toPyDate(),
                 reason=self.txt_reason.text(),
             )
         except (ValidationException, DatabaseTransactionException) as err:
-            self.lbl_error.setText(str(err))
-            self.lbl_error.show()
+            self._show_error(str(err))
             return
 
         self.accept()

@@ -21,7 +21,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from constants import CheckInMethod, CheckInStatus
+from constants import CheckInMethod
+from desktop_portal.presenters.checkin_presenter import CheckInPresenter
 from exceptions import CheckInDeniedException, DatabaseTransactionException
 from repositories.check_in_repository import CheckInRepository
 from services.checkin_service import CheckInService
@@ -37,6 +38,7 @@ from styles.color_tokens import (
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
+from utils.date_formatter import format_date_vn
 
 
 class CheckInCounterPage(QWidget):
@@ -51,15 +53,20 @@ class CheckInCounterPage(QWidget):
         qr_detector: Optional[Any] = None,
     ) -> None:
         super().__init__(parent)
-        self.checkin_service = checkin_service or CheckInService()
-        self.check_in_repo = check_in_repo or CheckInRepository()
+        self.presenter = CheckInPresenter(
+            view=self,
+            checkin_service=checkin_service,
+            check_in_repo=check_in_repo,
+        )
+        self.checkin_service = self.presenter.checkin_service
+        self.check_in_repo = self.presenter.check_in_repo
         self.camera_factory = camera_factory or (lambda: cv2.VideoCapture(0))
         self.qr_detector = qr_detector or cv2.QRCodeDetector()
         self.camera = None
         self.is_camera_on = False
         self._last_scan_key = ""
         self._last_scan_at = 0.0
-        self._display_methods: Dict[str, str] = {}
+        self._display_methods = self.presenter.display_methods
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_frame)
@@ -250,90 +257,22 @@ class CheckInCounterPage(QWidget):
 
     @staticmethod
     def _format_date_vn(value: Any) -> str:
-        return (
-            value.strftime("%d/%m/%Y")
-            if hasattr(value, "strftime")
-            else str(value)
-        )
+        return format_date_vn(value)
 
     def _format_denial_display(
         self, err: CheckInDeniedException
     ) -> tuple[str, str, str, Optional[str]]:
-        reason = err.reason or ""
-        reason_cf = reason.casefold()
-        denial_code = getattr(err, "denial_code", None)
-        info = getattr(err, "member_info", None) or {}
-
-        if denial_code == "FROZEN" or "bảo lưu" in reason_cf:
-            start_val = info.get("freeze_start_date")
-            end_val = info.get("freeze_end_date")
-            if start_val and end_val:
-                start = self._format_date_vn(start_val)
-                end = self._format_date_vn(end_val)
-                message = (
-                    f"Thẻ hội viên đang bảo lưu từ {start} đến {end}. "
-                    f"Gói sẽ tự động mở lại vào ngày {end}."
-                )
-            elif end_val:
-                end = self._format_date_vn(end_val)
-                message = (
-                    f"Thẻ hội viên đang bảo lưu đến ngày {end}. "
-                    "Gói sẽ tự động mở lại đúng hạn."
-                )
-            else:
-                message = reason
-            return (
-                "THẺ ĐANG ĐƯỢC BẢO LƯU",
-                message,
-                "ĐANG BẢO LƯU",
-                "warning",
-            )
-
-        if denial_code == "NOT_STARTED" or "chưa đến ngày hiệu lực" in reason_cf:
-            start_val = info.get("start_date")
-            if start_val:
-                start = self._format_date_vn(start_val)
-                message = (
-                    f"Gói tập chưa đến ngày hiệu lực (bắt đầu từ ngày {start}). "
-                    "Hội viên chỉ có thể check-in từ ngày bắt đầu hiệu lực."
-                )
-            else:
-                message = reason
-            return (
-                "GÓI TẬP CHƯA CÓ HIỆU LỰC",
-                message,
-                "CHƯA HIỆU LỰC",
-                "warning",
-            )
-
-        if denial_code == "EXPIRED" or "hết hạn" in reason_cf:
-            end_val = info.get("end_date")
-            if end_val:
-                end = self._format_date_vn(end_val)
-                message = (
-                    f"Gói tập đã hết hạn sử dụng từ ngày {end}. "
-                    "Vui lòng gia hạn gói tập để tiếp tục check-in."
-                )
-            else:
-                message = (
-                    f"{reason}. "
-                    "Vui lòng gia hạn gói tập để tiếp tục check-in."
-                )
-            return ("THẺ HỘI VIÊN ĐÃ HẾT HẠN", message, "HẾT HẠN", None)
-
-        return ("ĐIỂM DANH BỊ TỪ CHỐI", reason, "TỪ CHỐI", None)
+        return self.presenter.format_denial_display(err)
 
     def _set_member_preview(self, result: Dict[str, Any]) -> None:
-        self.lbl_member_name.setText(result.get("full_name") or "—")
-        self.lbl_code.setText(f"Mã HV: {result.get('username') or '—'}")
-        self.lbl_pkg.setText(f"Gói: {result.get('plan_name') or '—'}")
-        end_date = result.get("end_date")
-        expiry = (
-            end_date.strftime("%Y-%m-%d")
-            if hasattr(end_date, "strftime")
-            else str(end_date or "—")
-        )
-        self.lbl_expiry.setText(f"Hạn: {expiry}")
+        preview = self.presenter.format_member_preview(result)
+        self._apply_preview(preview)
+
+    def _apply_preview(self, preview: Dict[str, str]) -> None:
+        self.lbl_member_name.setText(preview["name"])
+        self.lbl_code.setText(preview["code_text"])
+        self.lbl_pkg.setText(preview["pkg_text"])
+        self.lbl_expiry.setText(preview["expiry_text"])
 
     def _clear_member_preview(self) -> None:
         self.lbl_member_name.setText("—")
@@ -357,94 +296,54 @@ class CheckInCounterPage(QWidget):
             self.txt_search.clear()
 
     def _process_checkin(self, key: str, method: str) -> bool:
-        try:
-            result = self.checkin_service.process_checkin(key, method=method)
-        except CheckInDeniedException as err:
-            info = getattr(err, "member_info", None)
-            if info:
-                self._set_member_preview(info)
-            else:
-                self._clear_member_preview()
-                if err.username:
-                    self.lbl_code.setText(
-                        f"Mã HV / tra cứu: {err.username}"
-                    )
-            title, msg, badge_text, tone = self._format_denial_display(err)
-            self._set_status(
-                title, msg, False, badge_text=badge_text, tone=tone
-            )
-            if err.check_in_id:
-                self._display_methods[err.check_in_id] = (
-                    "Nhập mã" if method == CheckInMethod.MANUAL.value else "QR"
+        outcome = self.presenter.process_checkin(key, method)
+        if outcome["preview"]:
+            self._apply_preview(outcome["preview"])
+        elif outcome["success"] is False:
+            self._clear_member_preview()
+            if outcome["lookup_username"]:
+                self.lbl_code.setText(
+                    f"Mã HV / tra cứu: {outcome['lookup_username']}"
                 )
-                self._load_today_logs()
-            return True
-        except DatabaseTransactionException as err:
-            self._set_status(
-                "LỖI CƠ SỞ DỮ LIỆU", str(err), None
-            )
-            return False
-        else:
-            self._set_member_preview(result)
-            remaining = result.get("remaining_sessions")
-            remaining_text = (
-                str(remaining) if remaining is not None else "không giới hạn"
-            )
-            self._set_status(
-                "ĐIỂM DANH THÀNH CÔNG",
-                f"Chào {result.get('full_name') or result.get('username')}! "
-                f"Còn {remaining_text} lượt.",
-                True,
-            )
-            self._display_methods[result["check_in_id"]] = (
-                "Nhập mã" if method == CheckInMethod.MANUAL.value else "QR"
-            )
+
+        self._set_status(
+            outcome["title"],
+            outcome["message"],
+            outcome["success"],
+            badge_text=outcome["badge_text"],
+            tone=outcome["tone"],
+        )
+        if outcome["should_reload_logs"]:
             self._load_today_logs()
-            return True
+        return bool(outcome["handled"])
 
     def _load_today_logs(self) -> None:
         try:
-            logs = self.check_in_repo.get_today_logs()
+            rows = self.presenter.load_today_logs()
         except DatabaseTransactionException as err:
             self._set_status(
                 "KHÔNG TẢI ĐƯỢC NHẬT KÝ", str(err), None
             )
             return
 
-        self.table.setRowCount(len(logs))
-        for row_index, record in enumerate(logs):
-            timestamp = record.get("check_in_at")
-            time_text = (
-                timestamp.strftime("%H:%M:%S")
-                if hasattr(timestamp, "strftime")
-                else str(timestamp or "—")
-            )
-            status = record.get("status")
-            denial_reason = record.get("denial_reason") or ""
-            denial_cf = denial_reason.casefold()
-            if status == CheckInStatus.SUCCESS.value:
-                status_text = "Hợp lệ"
-                status_color = QColor(STATUS_SUCCESS)
-                denial_tooltip = ""
-            elif "bảo lưu" in denial_cf:
-                status_text = "Từ chối (Đang bảo lưu)"
-                status_color = QColor(STATUS_WARNING)
-                denial_tooltip = denial_reason
-            elif "hết hạn" in denial_cf:
-                status_text = "Từ chối (Hết hạn)"
-                status_color = QColor(STATUS_DANGER)
-                denial_tooltip = denial_reason
-            else:
-                status_text = "Từ chối"
-                status_color = QColor(STATUS_DANGER)
-                denial_tooltip = denial_reason
+        color_map = {
+            "success": QColor(STATUS_SUCCESS),
+            "warning": QColor(STATUS_WARNING),
+            "danger": QColor(STATUS_DANGER),
+        }
+        self.table.setRowCount(len(rows))
+        for row_index, record in enumerate(rows):
             values = (
-                time_text,
-                record.get("username") or "—",
-                record.get("full_name") or record.get("username") or "—",
-                self._display_methods.get(record.get("check_in_id"), "—"),
-                status_text,
+                record["time_text"],
+                record["username"],
+                record["full_name"],
+                record["method_text"],
+                record["status_text"],
             )
+            status_color = color_map.get(
+                record["status_variant"], QColor(STATUS_DANGER)
+            )
+            denial_tooltip = record["denial_tooltip"]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
                 if column == 4:
