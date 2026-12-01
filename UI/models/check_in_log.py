@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import ClassVar, Optional, Tuple
+from uuid import uuid4
 
 from constants import CheckInStatus
 from models.base_model import BaseModel
@@ -165,3 +166,44 @@ class CheckInLog(BaseModel):
     def is_success(self) -> bool:
         """Kiểm tra lượt điểm danh có thành công hay không."""
         return self.status == CheckInStatus.SUCCESS.value
+
+    @classmethod
+    def create_success(
+        cls,
+        username: str,
+        subscription_id: Optional[str],
+        verified_by_admin_id: Optional[str] = None,
+        check_in_at: Optional[datetime] = None,
+        check_in_id: Optional[str] = None,
+    ) -> "CheckInLog":
+        """Factory creating a SUCCESS check-in log entry."""
+        return cls(
+            check_in_id=check_in_id or f"CK{uuid4().hex[:6].upper()}",
+            username=username,
+            check_in_at=check_in_at or datetime.now(),
+            status=CheckInStatus.SUCCESS.value,
+            denial_reason=None,
+            subscription_id=subscription_id,
+            verified_by_admin_id=verified_by_admin_id,
+        )
+
+    @classmethod
+    def create_denied(
+        cls,
+        username: str,
+        reason: str,
+        subscription_id: Optional[str] = None,
+        verified_by_admin_id: Optional[str] = None,
+        check_in_at: Optional[datetime] = None,
+        check_in_id: Optional[str] = None,
+    ) -> "CheckInLog":
+        """Factory creating a DENIED check-in log entry."""
+        return cls(
+            check_in_id=check_in_id or f"CK{uuid4().hex[:6].upper()}",
+            username=username,
+            check_in_at=check_in_at or datetime.now(),
+            status=CheckInStatus.DENIED.value,
+            denial_reason=reason,
+            subscription_id=subscription_id,
+            verified_by_admin_id=verified_by_admin_id,
+        )

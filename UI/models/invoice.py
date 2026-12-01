@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import ClassVar, Optional, Tuple
+from uuid import uuid4
 
 from constants import InvoiceStatus, PaymentMethod, TransactionType
 from exceptions import ValidationException
@@ -323,3 +324,75 @@ class Invoice(BaseModel):
 
     def set_check_in_log_id(self, value: Optional[str]) -> None:
         self.check_in_log_id = value
+
+    @staticmethod
+    def generate_code() -> str:
+        """Create a unique invoice code for payment transfer details."""
+        return (
+            f"HD-{datetime.now().strftime('%Y%m%d%H%M%S')}-"
+            f"{uuid4().hex[:8].upper()}"
+        )
+
+    @staticmethod
+    def normalize_payment_method(payment_method: str) -> str:
+        """Normalize and validate Zero POS payment method (CASH or VIETQR)."""
+        clean_method = (
+            payment_method.upper().strip()
+            if isinstance(payment_method, str)
+            else ""
+        )
+        if clean_method not in {
+            PaymentMethod.CASH.value,
+            PaymentMethod.VIETQR.value,
+        }:
+            raise ValidationException(
+                "Chỉ chấp nhận phương thức CASH hoặc VIETQR.",
+                "payment_method",
+            )
+        return clean_method
+
+    @staticmethod
+    def validate_invoice_code(invoice_code: Optional[str]) -> Optional[str]:
+        """Validate optional invoice code length and non-blank value."""
+        if invoice_code is None:
+            return None
+        clean_code = (
+            invoice_code.strip() if isinstance(invoice_code, str) else ""
+        )
+        if not clean_code or len(clean_code) > 255:
+            raise ValidationException(
+                "Mã hóa đơn không hợp lệ.", "invoice_code"
+            )
+        return clean_code
+
+    @classmethod
+    def create_paid(
+        cls,
+        username: str,
+        subscription_id: str,
+        amount: float,
+        payment_method: str = PaymentMethod.VIETQR.value,
+        transaction_type: str = TransactionType.NEW_REGISTRATION.value,
+        created_by_admin_id: Optional[str] = None,
+        invoice_code: Optional[str] = None,
+        paid_at: Optional[date] = None,
+        invoice_id: Optional[str] = None,
+        check_in_log_id: Optional[str] = None,
+    ) -> "Invoice":
+        """Create a validated PAID Invoice entity."""
+        clean_method = cls.normalize_payment_method(payment_method)
+        validated_code = cls.validate_invoice_code(invoice_code)
+        return cls(
+            invoice_id=invoice_id or f"INV{uuid4().hex[:6].upper()}",
+            username=username,
+            subscription_id=subscription_id,
+            invoice_code=validated_code or cls.generate_code(),
+            transaction_type=transaction_type,
+            subtotal_amount=float(amount),
+            total_amount=float(amount),
+            payment_method=clean_method,
+            status=InvoiceStatus.PAID.value,
+            paid_at=paid_at or date.today(),
+            created_by_admin_id=created_by_admin_id,
+            check_in_log_id=check_in_log_id,
+        )
