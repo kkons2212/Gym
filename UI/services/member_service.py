@@ -27,10 +27,10 @@ from exceptions import (
     ValidationException,
 )
 from models.invoice import Invoice
+from models.member import Member
 from models.member_subscription import MemberSubscription
 from models.notification import Notification
 from models.package_plan import PackagePlan
-from models.user import User
 from repositories.invoice_repository import InvoiceRepository
 from repositories.notification_repository import NotificationRepository
 from repositories.package_plan_repository import PackagePlanRepository
@@ -235,7 +235,7 @@ class MemberService:
         inv_code = invoice_code or self.generate_invoice_code()
 
         # 6. Tạo các thực thể Entity
-        new_user = User(
+        new_user = Member(
             username=user_name,
             role_id=RoleID.MEMBER.value,
             full_name=full_name,
@@ -371,7 +371,7 @@ class MemberService:
 
         clean_phone = self._normalize_and_validate_phone(phone)
         existing = self.user_repo.find_by_phone(clean_phone)
-        if existing and existing.username != clean_username:
+        if existing and existing.get_username() != clean_username:
             raise DuplicateUserException("Số điện thoại", clean_phone)
 
         clean_email = self._validate_optional_email(email)
@@ -568,7 +568,7 @@ class MemberService:
             )
 
         user = self.user_repo.find_by_username(sub.username)
-        if not user or user.status != UserStatus.ACTIVE.value:
+        if not user or user.get_status() != UserStatus.ACTIVE.value:
             raise ValidationException(
                 "Tài khoản hội viên đang bị khóa hoặc không hoạt động.",
                 "username",

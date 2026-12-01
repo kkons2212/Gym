@@ -47,6 +47,90 @@ class MemberSubscription(BaseModel):
     assigned_pt_id: Optional[str] = None
     pt_session_id: Optional[str] = None
 
+    def get_subscription_id(self) -> str:
+        return self.subscription_id
+
+    def set_subscription_id(self, value: str) -> None:
+        self.subscription_id = value
+
+    def get_username(self) -> str:
+        return self.username
+
+    def set_username(self, value: str) -> None:
+        self.username = value
+
+    def get_plan_id(self) -> str:
+        return self.plan_id
+
+    def set_plan_id(self, value: str) -> None:
+        self.plan_id = value
+
+    def get_qr_code(self) -> Optional[str]:
+        return self.qr_code
+
+    def set_qr_code(self, value: Optional[str]) -> None:
+        self.qr_code = value
+
+    def get_start_date(self) -> Optional[date]:
+        return self.start_date
+
+    def set_start_date(self, value: Optional[date]) -> None:
+        self.start_date = value
+
+    def get_end_date(self) -> Optional[date]:
+        return self.end_date
+
+    def set_end_date(self, value: Optional[date]) -> None:
+        self.end_date = value
+
+    def get_remaining_check_in_sessions(self) -> Optional[int]:
+        return self.remaining_check_in_sessions
+
+    def set_remaining_check_in_sessions(self, value: Optional[int]) -> None:
+        self.remaining_check_in_sessions = value
+
+    def get_remaining_pt_sessions(self) -> Optional[int]:
+        return self.remaining_pt_sessions
+
+    def set_remaining_pt_sessions(self, value: Optional[int]) -> None:
+        self.remaining_pt_sessions = value
+
+    def get_freeze_start_date(self) -> Optional[date]:
+        return self.freeze_start_date
+
+    def set_freeze_start_date(self, value: Optional[date]) -> None:
+        self.freeze_start_date = value
+
+    def get_freeze_end_date(self) -> Optional[date]:
+        return self.freeze_end_date
+
+    def set_freeze_end_date(self, value: Optional[date]) -> None:
+        self.freeze_end_date = value
+
+    def get_status(self) -> str:
+        return self.status
+
+    def set_status(self, value: str) -> None:
+        self.status = value
+
+    def get_created_at(self) -> Optional[date]:
+        return self.created_at
+
+    def set_created_at(self, value: Optional[date]) -> None:
+        self.created_at = value
+
+    def get_assigned_pt_id(self) -> Optional[str]:
+        return self.assigned_pt_id
+
+    def set_assigned_pt_id(self, value: Optional[str]) -> None:
+        self.assigned_pt_id = value
+
+    def get_pt_session_id(self) -> Optional[str]:
+        return self.pt_session_id
+
+    def set_pt_session_id(self, value: Optional[str]) -> None:
+        self.pt_session_id = value
+
     def is_eligible_for_checkin(
         self, target_date: Optional[date] = None
     ) -> Tuple[bool, str]:

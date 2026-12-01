@@ -160,14 +160,14 @@ class LoginWindow(QMainWindow):
             pkg_repo = self._package_repo or PackagePlanRepository()
 
             try:
-                # 1. Lookup strictly by username (User.username) via UserRepository
+                # 1. Look up the account by username through UserRepository.
                 user = user_repo.find_by_username(username)
                 if not user:
                     QMessageBox.warning(self, "Đăng Nhập Thất Bại", "Tên đăng nhập hoặc mật khẩu không chính xác!")
                     return
 
-                # 2. Check user.status == 'ACTIVE'. If not, show 'Tài khoản đã bị tạm khóa'
-                if user.status != "ACTIVE":
+                # 2. Reject accounts that are not active.
+                if user.get_status() != "ACTIVE":
                     QMessageBox.warning(self, "Tài Khoản Bị Khóa", "Tài khoản đã bị tạm khóa")
                     return
 
@@ -183,13 +183,15 @@ class LoginWindow(QMainWindow):
                     except Exception:
                         pass
 
-                active_sub = sub_repo.find_active_by_username(user.username)
+                active_sub = sub_repo.find_active_by_username(
+                    user.get_username()
+                )
                 if (
                     not active_sub
                     and hasattr(sub_repo, "find_latest_by_username")
                 ):
                     candidate = sub_repo.find_latest_by_username(
-                        user.username
+                        user.get_username()
                     )
                     if isinstance(candidate, MemberSubscription):
                         active_sub = candidate
@@ -223,7 +225,7 @@ class LoginWindow(QMainWindow):
                     elif active_sub.remaining_check_in_sessions is not None:
                         sessions_left = active_sub.remaining_check_in_sessions
 
-                if user.status != "ACTIVE":
+                if user.get_status() != "ACTIVE":
                     member_status = "Tạm khóa"
                 elif active_sub and active_sub.status == "FROZEN":
                     member_status = "Đang bảo lưu"
@@ -248,11 +250,11 @@ class LoginWindow(QMainWindow):
 
                 # 5. Construct member dict
                 member_dict = {
-                    "code": user.username,
-                    "name": user.full_name or user.username,
-                    "username": user.username,
-                    "phone": user.phone or "",
-                    "email": user.email or "",
+                    "code": user.get_username(),
+                    "name": user.get_full_name() or user.get_username(),
+                    "username": user.get_username(),
+                    "phone": user.get_phone() or "",
+                    "email": user.get_email() or "",
                     "status": member_status,
                     "subscription_status": sub_status,
                     "freeze_start_date": freeze_start,

@@ -34,6 +34,60 @@ class PackagePlan(BaseModel):
     total_pt_sessions: int = 0
     is_active: int = 1
 
+    def get_plan_id(self) -> str:
+        return self.plan_id
+
+    def set_plan_id(self, value: str) -> None:
+        self.plan_id = value
+
+    def get_name(self) -> str:
+        return self.name
+
+    def set_name(self, value: str) -> None:
+        self.name = value
+
+    def get_description(self) -> Optional[str]:
+        return self.description
+
+    def set_description(self, value: Optional[str]) -> None:
+        self.description = value
+
+    def get_duration_days(self) -> int:
+        return self.duration_days
+
+    def set_duration_days(self, value: int) -> None:
+        self.duration_days = value
+
+    def get_price(self) -> float:
+        return self.price
+
+    def set_price(self, value: float) -> None:
+        self.price = value
+
+    def get_max_check_in_sessions(self) -> Optional[int]:
+        return self.max_check_in_sessions
+
+    def set_max_check_in_sessions(self, value: Optional[int]) -> None:
+        self.max_check_in_sessions = value
+
+    def get_is_pt_included(self) -> int:
+        return self.is_pt_included
+
+    def set_is_pt_included(self, value: int) -> None:
+        self.is_pt_included = value
+
+    def get_total_pt_sessions(self) -> int:
+        return self.total_pt_sessions
+
+    def set_total_pt_sessions(self, value: int) -> None:
+        self.total_pt_sessions = value
+
+    def get_is_active(self) -> int:
+        return self.is_active
+
+    def set_is_active(self, value: int) -> None:
+        self.is_active = value
+
     def is_available(self) -> bool:
         """Kiểm tra gói tập có đang được kinh doanh mở bán hay không."""
         return bool(self.is_active)

@@ -729,10 +729,9 @@ class RegisterMemberDialog(QDialog):
             else self.txt_end_date.text() or "—"
         )
         detail = QLabel(
-            f"{member.full_name}\n"
-            f"Mã hội viên: {member.username}\n"
-            f"Gói tập: {plan.name}\n"
-            f"Hiệu lực: {start_str} → {end_str}"
+            f"{member.get_full_name()}\n"
+            f"Mã hội viên: {member.get_username()}\n"
+            f"Gói tập: {plan.name}"
         )
         detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
         detail.setWordWrap(True)
