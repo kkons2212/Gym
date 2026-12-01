@@ -22,7 +22,9 @@ from exceptions import (
     DatabaseTransactionException,
     ValidationException,
 )
-from services.member_service import MemberService
+from services.subscription_lifecycle_service import (
+    SubscriptionLifecycleService,
+)
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     CARD_BG,
@@ -39,11 +41,13 @@ class FreezeSubscriptionDialog(QDialog):
         self,
         member: Dict[str, Any],
         parent=None,
-        member_service: Optional[MemberService] = None,
+        subscription_service: Optional[SubscriptionLifecycleService] = None,
     ) -> None:
         super().__init__(parent)
         self.member = member
-        self.member_service = member_service or MemberService()
+        self.subscription_service = (
+            subscription_service or SubscriptionLifecycleService()
+        )
         self.result_data: Optional[Dict[str, Any]] = None
 
         self.setWindowTitle("Bảo Lưu Gói Tập Hội Viên")
@@ -230,13 +234,13 @@ class FreezeSubscriptionDialog(QDialog):
         )
 
     def confirm_freeze(self) -> None:
-        """Submit subscription freeze request through MemberService."""
+        """Submit subscription freeze request through SubscriptionLifecycleService."""
         self.lbl_error.clear()
         self.lbl_error.hide()
 
         sub_id = str(self.member.get("subscription_id", "") or "")
         try:
-            self.result_data = self.member_service.freeze_subscription(
+            self.result_data = self.subscription_service.freeze_subscription(
                 subscription_id=sub_id,
                 freeze_start_date=self.dp_start.date().toPyDate(),
                 freeze_end_date=self.dp_end.date().toPyDate(),

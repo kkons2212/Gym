@@ -1,6 +1,6 @@
-"""Unit tests for MemberService using Mock Repositories (AAA Pattern).
+"""Unit tests for split MemberAccountService, SubscriptionLifecycleService, and InvoiceService.
 
-Tests business rules in complete isolation from the physical database.
+Tests business rules in complete isolation from the physical database (AAA Pattern).
 """
 
 from contextlib import contextmanager
@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from constants import (
+    InvoiceStatus,
     PaymentMethod,
     RoleID,
     SubscriptionStatus,
@@ -24,12 +25,16 @@ from models.member_subscription import MemberSubscription
 from models.package_plan import PackagePlan
 from models.user import User
 from repositories.subscription_repository import SubscriptionRepository
-from services.member_service import MemberService
+from services.invoice_service import InvoiceService
+from services.member_account_service import MemberAccountService
+from services.subscription_lifecycle_service import (
+    SubscriptionLifecycleService,
+)
 
 
 @pytest.fixture
 def mock_dependencies():
-    """Create mock repositories and db connection for MemberService."""
+    """Create mock repositories and db connection for split member services."""
     user_repo = MagicMock()
     plan_repo = MagicMock()
     sub_repo = MagicMock()
@@ -45,14 +50,26 @@ def mock_dependencies():
 
     mock_db.transaction = mock_transaction
 
-    service = MemberService(
+    invoice_service = InvoiceService(invoice_repo=invoice_repo)
+    account_service = MemberAccountService(
         user_repo=user_repo,
         plan_repo=plan_repo,
         sub_repo=sub_repo,
         invoice_repo=invoice_repo,
         noti_repo=noti_repo,
+        invoice_service=invoice_service,
     )
-    service.db = mock_db
+    account_service.db = mock_db
+
+    subscription_service = SubscriptionLifecycleService(
+        user_repo=user_repo,
+        plan_repo=plan_repo,
+        sub_repo=sub_repo,
+        invoice_repo=invoice_repo,
+        noti_repo=noti_repo,
+        invoice_service=invoice_service,
+    )
+    subscription_service.db = mock_db
 
     sample_plan = PackagePlan(
         plan_id="PLAN_TEST",
@@ -67,7 +84,9 @@ def mock_dependencies():
     user_repo.find_by_phone.return_value = None
 
     return {
-        "service": service,
+        "account_service": account_service,
+        "subscription_service": subscription_service,
+        "invoice_service": invoice_service,
         "user_repo": user_repo,
         "plan_repo": plan_repo,
         "sub_repo": sub_repo,
@@ -80,7 +99,7 @@ def mock_dependencies():
 
 def test_register_member_success(mock_dependencies):
     # Arrange
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
     user_repo = mock_dependencies["user_repo"]
     sub_repo = mock_dependencies["sub_repo"]
     invoice_repo = mock_dependencies["invoice_repo"]
@@ -113,7 +132,7 @@ def test_register_member_success(mock_dependencies):
 
 def test_register_member_empty_name_fails(mock_dependencies):
     # Arrange
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
 
     # Act & Assert
     with pytest.raises(ValidationException) as exc_info:
@@ -128,7 +147,7 @@ def test_register_member_empty_name_fails(mock_dependencies):
 
 def test_register_member_invalid_phone_fails(mock_dependencies):
     # Arrange
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
 
     # Act & Assert
     with pytest.raises(ValidationException) as exc_info:
@@ -143,7 +162,7 @@ def test_register_member_invalid_phone_fails(mock_dependencies):
 
 def test_register_member_invalid_email_fails(mock_dependencies):
     # Arrange
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
 
     # Act & Assert
     with pytest.raises(ValidationException) as exc_info:
@@ -159,7 +178,7 @@ def test_register_member_invalid_email_fails(mock_dependencies):
 
 def test_register_member_pos_swipe_disallowed(mock_dependencies):
     # Arrange
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
 
     # Act & Assert (Zero POS card swipe rule)
     with pytest.raises(ValidationException) as exc_info:
@@ -174,7 +193,7 @@ def test_register_member_pos_swipe_disallowed(mock_dependencies):
 
 def test_register_member_duplicate_phone_fails(mock_dependencies):
     # Arrange
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
     user_repo = mock_dependencies["user_repo"]
     user_repo.find_by_phone.return_value = User(
         username="HV123456",
@@ -196,7 +215,7 @@ def test_register_member_duplicate_phone_fails(mock_dependencies):
 
 def test_register_member_package_not_found(mock_dependencies):
     # Arrange
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
     plan_repo = mock_dependencies["plan_repo"]
     plan_repo.get_by_id.return_value = None
 
@@ -211,7 +230,7 @@ def test_register_member_package_not_found(mock_dependencies):
 
 def test_register_member_custom_invoice_code_preserved(mock_dependencies):
     # Arrange
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
     custom_code = "HD-VIETQR-ORDER-123456"
 
     # Act
@@ -261,7 +280,7 @@ def _sample_subscription(
 
 
 def test_update_member_profile_success(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
     user_repo = mock_dependencies["user_repo"]
     cursor = mock_dependencies["cursor"]
     user_repo.find_by_username.return_value = _sample_user()
@@ -294,7 +313,7 @@ def test_update_member_profile_success(mock_dependencies):
 
 
 def test_update_member_profile_invalid_phone_fails(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
     user_repo = mock_dependencies["user_repo"]
     user_repo.find_by_username.return_value = _sample_user()
 
@@ -310,7 +329,7 @@ def test_update_member_profile_invalid_phone_fails(mock_dependencies):
 
 
 def test_update_member_profile_duplicate_other_phone_fails(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
     user_repo = mock_dependencies["user_repo"]
     user_repo.find_by_username.return_value = _sample_user(
         username="HV000001", phone="0912345678"
@@ -331,7 +350,7 @@ def test_update_member_profile_duplicate_other_phone_fails(mock_dependencies):
 
 
 def test_update_member_profile_same_phone_for_self_succeeds(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
     user_repo = mock_dependencies["user_repo"]
     self_user = _sample_user(username="HV000001", phone="0912345678")
     user_repo.find_by_username.return_value = self_user
@@ -354,7 +373,7 @@ def test_update_member_profile_same_phone_for_self_succeeds(mock_dependencies):
 def test_freeze_subscription_immediate_sets_frozen_and_extends_end(
     mock_dependencies,
 ):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     sub_repo = mock_dependencies["sub_repo"]
     noti_repo = mock_dependencies["noti_repo"]
     cursor = mock_dependencies["cursor"]
@@ -391,7 +410,7 @@ def test_freeze_subscription_immediate_sets_frozen_and_extends_end(
 
 
 def test_freeze_subscription_future_schedule_stays_active(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     sub_repo = mock_dependencies["sub_repo"]
     noti_repo = mock_dependencies["noti_repo"]
     cursor = mock_dependencies["cursor"]
@@ -427,7 +446,7 @@ def test_freeze_subscription_future_schedule_stays_active(mock_dependencies):
 
 
 def test_freeze_subscription_double_freeze_rejected(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     sub_repo = mock_dependencies["sub_repo"]
     today = date(2026, 11, 29)
     sub_repo.get_by_id.return_value = _sample_subscription(
@@ -449,7 +468,7 @@ def test_freeze_subscription_double_freeze_rejected(mock_dependencies):
 
 
 def test_freeze_subscription_end_not_after_start_rejected(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     sub_repo = mock_dependencies["sub_repo"]
     today = date(2026, 11, 29)
     sub_repo.get_by_id.return_value = _sample_subscription()
@@ -468,7 +487,7 @@ def test_freeze_subscription_end_not_after_start_rejected(mock_dependencies):
 
 
 def test_freeze_subscription_past_start_rejected(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     sub_repo = mock_dependencies["sub_repo"]
     today = date(2026, 11, 29)
     sub_repo.get_by_id.return_value = _sample_subscription()
@@ -487,7 +506,7 @@ def test_freeze_subscription_past_start_rejected(mock_dependencies):
 
 
 def test_freeze_subscription_short_reason_rejected(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     sub_repo = mock_dependencies["sub_repo"]
     today = date(2026, 11, 29)
     sub_repo.get_by_id.return_value = _sample_subscription()
@@ -506,7 +525,7 @@ def test_freeze_subscription_short_reason_rejected(mock_dependencies):
 
 
 def test_sync_due_freezes_creates_notifications(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     sub_repo = mock_dependencies["sub_repo"]
     noti_repo = mock_dependencies["noti_repo"]
     target = date(2026, 11, 29)
@@ -537,7 +556,7 @@ def test_sync_due_freezes_creates_notifications(mock_dependencies):
 
 
 def test_cancel_subscription_active_success(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     sub_repo = mock_dependencies["sub_repo"]
     noti_repo = mock_dependencies["noti_repo"]
     cursor = mock_dependencies["cursor"]
@@ -561,7 +580,7 @@ def test_cancel_subscription_active_success(mock_dependencies):
 
 
 def test_cancel_subscription_frozen_success(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     sub_repo = mock_dependencies["sub_repo"]
     noti_repo = mock_dependencies["noti_repo"]
     cursor = mock_dependencies["cursor"]
@@ -598,7 +617,7 @@ def test_cancel_subscription_repo_zeroes_sessions():
 
 
 def test_cancel_subscription_short_reason_rejected(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     sub_repo = mock_dependencies["sub_repo"]
     sub_repo.get_by_id.return_value = _sample_subscription()
 
@@ -613,7 +632,7 @@ def test_cancel_subscription_short_reason_rejected(mock_dependencies):
 
 
 def test_cancel_subscription_already_cancelled_rejected(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     sub_repo = mock_dependencies["sub_repo"]
     sub_repo.get_by_id.return_value = _sample_subscription(
         status=SubscriptionStatus.CANCELLED.value
@@ -630,7 +649,7 @@ def test_cancel_subscription_already_cancelled_rejected(mock_dependencies):
 
 
 def test_renew_active_subscription_extends_from_end_date(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     user_repo = mock_dependencies["user_repo"]
     sub_repo = mock_dependencies["sub_repo"]
     invoice_repo = mock_dependencies["invoice_repo"]
@@ -686,7 +705,7 @@ def test_renew_active_subscription_extends_from_end_date(mock_dependencies):
 def test_renew_expired_subscription_extends_from_today_and_reactivates(
     mock_dependencies,
 ):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     user_repo = mock_dependencies["user_repo"]
     sub_repo = mock_dependencies["sub_repo"]
     cursor = mock_dependencies["cursor"]
@@ -724,7 +743,7 @@ def test_renew_expired_subscription_extends_from_today_and_reactivates(
 def test_upgrade_subscription_deducts_prorated_unused_value(
     mock_dependencies,
 ):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     user_repo = mock_dependencies["user_repo"]
     plan_repo = mock_dependencies["plan_repo"]
     sub_repo = mock_dependencies["sub_repo"]
@@ -809,7 +828,7 @@ def test_upgrade_subscription_deducts_prorated_unused_value(
 def test_renew_upgrade_rejects_frozen_cancelled_and_locked_user(
     mock_dependencies,
 ):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     user_repo = mock_dependencies["user_repo"]
     sub_repo = mock_dependencies["sub_repo"]
 
@@ -842,7 +861,7 @@ def test_renew_upgrade_rejects_frozen_cancelled_and_locked_user(
 def test_renew_rejects_inactive_plan_and_over_3_years_limit(
     mock_dependencies,
 ):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     user_repo = mock_dependencies["user_repo"]
     plan_repo = mock_dependencies["plan_repo"]
     sub_repo = mock_dependencies["sub_repo"]
@@ -877,7 +896,7 @@ def test_renew_rejects_inactive_plan_and_over_3_years_limit(
 
 
 def test_upgrade_rejects_same_or_cheaper_plan(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["subscription_service"]
     user_repo = mock_dependencies["user_repo"]
     plan_repo = mock_dependencies["plan_repo"]
     sub_repo = mock_dependencies["sub_repo"]
@@ -908,7 +927,7 @@ def test_upgrade_rejects_same_or_cheaper_plan(mock_dependencies):
 
 
 def test_register_member_with_custom_and_past_start_date(mock_dependencies):
-    service = mock_dependencies["service"]
+    service = mock_dependencies["account_service"]
     user_repo = mock_dependencies["user_repo"]
     plan_repo = mock_dependencies["plan_repo"]
     sub_repo = mock_dependencies["sub_repo"]
@@ -951,3 +970,28 @@ def test_register_member_with_custom_and_past_start_date(mock_dependencies):
             payment_method=PaymentMethod.CASH.value,
             start_date=past_start,
         )
+
+
+def test_invoice_service_code_build_and_persist(mock_dependencies):
+    invoice_service = mock_dependencies["invoice_service"]
+    invoice_repo = mock_dependencies["invoice_repo"]
+    cursor = mock_dependencies["cursor"]
+
+    code = invoice_service.generate_invoice_code()
+    assert code.startswith("HD-")
+
+    invoice = invoice_service.build_paid_invoice(
+        username="HV000001",
+        subscription_id="SUB001",
+        amount=750000.0,
+        payment_method=PaymentMethod.VIETQR.value,
+        transaction_type=TransactionType.NEW_REGISTRATION.value,
+        created_by_admin_id="admin",
+        invoice_code="HD-CUSTOM-001",
+    )
+    assert invoice.get_status() == InvoiceStatus.PAID.value
+    assert invoice.get_invoice_code() == "HD-CUSTOM-001"
+    assert invoice.get_total_amount() == 750000.0
+
+    invoice_service.create_with_cursor(cursor, invoice)
+    invoice_repo.create_with_cursor.assert_called_once_with(cursor, invoice)

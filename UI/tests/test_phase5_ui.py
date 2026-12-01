@@ -47,7 +47,15 @@ class _FakePlanRepository:
         return [self.plan]
 
 
-class _FakeMemberService:
+class _FakeInvoiceService:
+    def __init__(self, code="HD-TEST-100"):
+        self.code = code
+
+    def generate_invoice_code(self):
+        return self.code
+
+
+class _FakeAccountService:
     def __init__(self, plan):
         self.plan_repo = _FakePlanRepository(plan)
         self.plan = plan
@@ -57,9 +65,6 @@ class _FakeMemberService:
     def validate_registration(self, *args, **kwargs):
         self.validations.append((args, kwargs))
         return self.plan
-
-    def generate_invoice_code(self):
-        return "HD-TEST-100"
 
     def register_member_with_package(self, **kwargs):
         self.registrations.append(kwargs)
@@ -109,8 +114,10 @@ def test_vietqr_registration_saves_only_after_confirmation(
     monkeypatch,
 ):
     plan = _plan()
-    service = _FakeMemberService(plan)
-    dialog = RegisterMemberDialog(member_service=service)
+    service = _FakeAccountService(plan)
+    dialog = RegisterMemberDialog(
+        account_service=service, invoice_service=_FakeInvoiceService()
+    )
     _fill_registration(dialog)
     dialog._set_busy(True)
 
@@ -156,8 +163,10 @@ def test_vietqr_registration_saves_only_after_confirmation(
 
 def test_register_dialog_effective_start_date_updates_end_date_and_persists():
     plan = _plan()
-    service = _FakeMemberService(plan)
-    dialog = RegisterMemberDialog(member_service=service)
+    service = _FakeAccountService(plan)
+    dialog = RegisterMemberDialog(
+        account_service=service, invoice_service=_FakeInvoiceService()
+    )
     _fill_registration(dialog)
 
     today_qd = QDate.currentDate()
@@ -187,8 +196,10 @@ def test_register_dialog_effective_start_date_updates_end_date_and_persists():
 
 def test_cancelled_vietqr_payment_does_not_register(monkeypatch):
     plan = _plan()
-    service = _FakeMemberService(plan)
-    dialog = RegisterMemberDialog(member_service=service)
+    service = _FakeAccountService(plan)
+    dialog = RegisterMemberDialog(
+        account_service=service, invoice_service=_FakeInvoiceService()
+    )
     _fill_registration(dialog)
     dialog._set_busy(True)
 
@@ -222,8 +233,10 @@ def test_cancelled_vietqr_payment_does_not_register(monkeypatch):
 
 
 def test_cash_registration_uses_live_service():
-    service = _FakeMemberService(_plan())
-    dialog = RegisterMemberDialog(member_service=service)
+    service = _FakeAccountService(_plan())
+    dialog = RegisterMemberDialog(
+        account_service=service, invoice_service=_FakeInvoiceService()
+    )
     _fill_registration(dialog)
 
     def skip_success(result, selected_plan):
@@ -244,8 +257,10 @@ def test_cash_registration_uses_live_service():
 
 def test_register_member_wizard_2step_fields_and_validation():
     plan = _plan()
-    service = _FakeMemberService(plan)
-    dialog = RegisterMemberDialog(member_service=service)
+    service = _FakeAccountService(plan)
+    dialog = RegisterMemberDialog(
+        account_service=service, invoice_service=_FakeInvoiceService()
+    )
 
     # Check 2-Step fields exist and initialized
     assert dialog.txt_code.placeholderText().startswith("VD: MBR-0010")
@@ -607,11 +622,9 @@ def test_pt_portal_tabs_and_availability_grid():
     assert len(window.availability_slots) == initial_count
 
 
-class _FakeLifecycleMemberService:
+class _FakeAccountLifecycleService:
     def __init__(self):
         self.profile_updates = []
-        self.freeze_calls = []
-        self.cancel_calls = []
         self.error_to_raise = None
 
     def update_member_profile(self, **kwargs):
@@ -619,6 +632,13 @@ class _FakeLifecycleMemberService:
             raise self.error_to_raise
         self.profile_updates.append(kwargs)
         return {"success": True, **kwargs}
+
+
+class _FakeSubscriptionLifecycleService:
+    def __init__(self):
+        self.freeze_calls = []
+        self.cancel_calls = []
+        self.error_to_raise = None
 
     def freeze_subscription(self, **kwargs):
         reason = (kwargs.get("reason") or "").strip()
@@ -668,9 +688,9 @@ def test_edit_member_dialog_prefill_validation_and_save(monkeypatch):
         "information",
         lambda parent, title, text: info_calls.append((title, text)),
     )
-    service = _FakeLifecycleMemberService()
+    service = _FakeAccountLifecycleService()
     dialog = EditMemberDialog(
-        _sample_member_view(), member_service=service
+        _sample_member_view(), account_service=service
     )
 
     assert dialog.txt_username.isReadOnly()
@@ -712,10 +732,10 @@ def test_edit_member_dialog_prefill_validation_and_save(monkeypatch):
 
 
 def test_freeze_subscription_dialog_projection_and_confirm():
-    service = _FakeLifecycleMemberService()
+    service = _FakeSubscriptionLifecycleService()
     dialog = FreezeSubscriptionDialog(
         _sample_member_view(expiry_date="2026-12-31"),
-        member_service=service,
+        subscription_service=service,
     )
 
     today_qd = QDate.currentDate()
@@ -763,9 +783,9 @@ def test_cancel_subscription_dialog_validation_and_confirm(monkeypatch):
         "information",
         lambda parent, title, text: info_calls.append((title, text)),
     )
-    service = _FakeLifecycleMemberService()
+    service = _FakeSubscriptionLifecycleService()
     dialog = CancelSubscriptionDialog(
-        _sample_member_view(), member_service=service
+        _sample_member_view(), subscription_service=service
     )
 
     dialog.txt_reason.setPlainText("Quá ngắn")
@@ -883,9 +903,14 @@ def test_members_page_action_button_states_and_dialog_reload(monkeypatch):
         },
     ]
     repo = _FakeLifecycleSummaryRepository(rows)
-    fake_service = _FakeLifecycleMemberService()
+    fake_account_service = _FakeAccountLifecycleService()
+    fake_subscription_service = _FakeSubscriptionLifecycleService()
+    fake_invoice_service = _FakeInvoiceService()
     page = MembersPage(
-        subscription_repo=repo, member_service=fake_service
+        subscription_repo=repo,
+        account_service=fake_account_service,
+        subscription_service=fake_subscription_service,
+        invoice_service=fake_invoice_service,
     )
 
     assert page.table.rowCount() == 4
@@ -923,37 +948,48 @@ def test_members_page_action_button_states_and_dialog_reload(monkeypatch):
     assert w_sched.btn_cancel.isEnabled()
 
     # Accepted dialogs reload members; rejected dialogs do not
-    class _AcceptedStub:
-        def __init__(self, member, parent, member_service=None):
-            assert member_service is fake_service
+    class _AcceptedAccountStub:
+        def __init__(self, member, parent, account_service=None):
+            assert account_service is fake_account_service
 
         def exec(self):
             return QDialog.DialogCode.Accepted
 
-    class _RejectedStub:
-        def __init__(self, member, parent, member_service=None):
-            assert member_service is fake_service
+    class _AcceptedSubStub:
+        def __init__(self, member, parent, subscription_service=None):
+            assert subscription_service is fake_subscription_service
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    class _RejectedAccountStub:
+        def __init__(self, member, parent, account_service=None):
+            assert account_service is fake_account_service
 
         def exec(self):
             return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(members_page_module, "EditMemberDialog", _AcceptedStub)
+    monkeypatch.setattr(
+        members_page_module, "EditMemberDialog", _AcceptedAccountStub
+    )
     page.open_edit_dialog(page._members[0])
     assert repo.calls == 2
 
     monkeypatch.setattr(
-        members_page_module, "FreezeSubscriptionDialog", _AcceptedStub
+        members_page_module, "FreezeSubscriptionDialog", _AcceptedSubStub
     )
     page.open_freeze_dialog(page._members[0])
     assert repo.calls == 3
 
     monkeypatch.setattr(
-        members_page_module, "CancelSubscriptionDialog", _AcceptedStub
+        members_page_module, "CancelSubscriptionDialog", _AcceptedSubStub
     )
     page.open_cancel_dialog(page._members[0])
     assert repo.calls == 4
 
-    monkeypatch.setattr(members_page_module, "EditMemberDialog", _RejectedStub)
+    monkeypatch.setattr(
+        members_page_module, "EditMemberDialog", _RejectedAccountStub
+    )
     page.open_edit_dialog(page._members[0])
     assert repo.calls == 4
 
@@ -964,9 +1000,6 @@ class _FakeRenewUpgradeService:
         self.plans = {p.plan_id: p for p in plans}
         self.quote_calls = []
         self.persist_calls = []
-
-    def generate_invoice_code(self):
-        return "HD-RENEW-001"
 
     def calculate_renew_or_upgrade_quote(
         self, subscription_id, mode, months=1, new_plan_id=None
@@ -1015,7 +1048,10 @@ def test_renew_upgrade_dialog_mode_switch_quote_and_cash_success(
     service = _FakeRenewUpgradeService([basic, vip])
     member = _sample_member_view(package_name=basic.name)
     dialog = RenewUpgradeDialog(
-        member, member_service=service, plan_repo=service.plan_repo
+        member,
+        subscription_service=service,
+        invoice_service=_FakeInvoiceService("HD-RENEW-001"),
+        plan_repo=service.plan_repo,
     )
 
     # Initial mode: RENEW 1 month -> 500,000 đ
@@ -1058,7 +1094,8 @@ def test_renew_upgrade_dialog_vietqr_cancelled_shows_error_inline(
     service = _FakeRenewUpgradeService([basic])
     dialog = RenewUpgradeDialog(
         _sample_member_view(package_name=basic.name),
-        member_service=service,
+        subscription_service=service,
+        invoice_service=_FakeInvoiceService("HD-RENEW-001"),
         plan_repo=service.plan_repo,
     )
     dialog._set_busy(True)
@@ -1152,9 +1189,14 @@ def test_members_page_renew_button_eligibility_and_reload(monkeypatch):
         },
     ]
     repo = _FakeLifecycleSummaryRepository(rows)
-    fake_service = _FakeLifecycleMemberService()
+    fake_account_service = _FakeAccountLifecycleService()
+    fake_subscription_service = _FakeSubscriptionLifecycleService()
+    fake_invoice_service = _FakeInvoiceService()
     page = MembersPage(
-        subscription_repo=repo, member_service=fake_service
+        subscription_repo=repo,
+        account_service=fake_account_service,
+        subscription_service=fake_subscription_service,
+        invoice_service=fake_invoice_service,
     )
 
     assert page.table.columnWidth(6) == 335
@@ -1166,7 +1208,15 @@ def test_members_page_renew_button_eligibility_and_reload(monkeypatch):
     dialog_opened = []
 
     class _RenewStub:
-        def __init__(self, member, parent, member_service=None):
+        def __init__(
+            self,
+            member,
+            parent,
+            subscription_service=None,
+            invoice_service=None,
+        ):
+            assert subscription_service is fake_subscription_service
+            assert invoice_service is fake_invoice_service
             dialog_opened.append(member["code"])
 
         def exec(self):
