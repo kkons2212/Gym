@@ -31,15 +31,15 @@ class UserRepository(BaseRepository[User]):
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
         )
         params = (
-            user.username,
-            user.role_id,
-            user.full_name,
-            user.phone,
-            user.email,
-            user.password_hash,
-            user.gender,
-            user.status,
-            user.created_at,
+            user.get_username(),
+            user.get_role_id(),
+            user.get_full_name(),
+            user.get_phone(),
+            user.get_email(),
+            user.get_password_hash(),
+            user.get_gender(),
+            user.get_status(),
+            user.get_created_at(),
         )
         self.execute_with_cursor(cursor, query, params)
 
@@ -65,12 +65,13 @@ class UserRepository(BaseRepository[User]):
         if hasattr(user, "verify_password") and callable(user.verify_password):
             return user if user.verify_password(password) else None
 
-        if not user.password_hash:
+        password_hash = user.get_password_hash()
+        if not password_hash:
             return None
-        if user.password_hash == password:
+        if password_hash == password:
             return user
         if (
-            user.password_hash.lower()
+            password_hash.lower()
             == hashlib.sha256(password.encode("utf-8")).hexdigest().lower()
         ):
             return user

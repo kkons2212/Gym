@@ -3,7 +3,7 @@
 Matches 1:1 with Desktop/Views/SettingsPage.xaml.
 """
 
-from typing import Any, Dict, List
+from typing import Optional
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
@@ -22,6 +22,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from desktop_portal.presenters.admin_pages_presenters import SettingsPresenter
+from exceptions import ValidationException
+from services.portal_mock_services import StaffDirectoryService
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     BORDER_SUBTLE,
@@ -31,53 +34,25 @@ from styles.color_tokens import (
     TEXT_SECONDARY,
 )
 
-STAFF_LIST: List[Dict[str, Any]] = [
-    {
-        "username": "admin",
-        "name": "Nguyễn Quản Trị",
-        "email": "admin@gymsystem.vn",
-        "phone": "0900000001",
-        "role": "ADMIN",
-        "status": "Hoạt động",
-    },
-    {
-        "username": "admin02",
-        "name": "Lê Thị Thu Ngân",
-        "email": "ngan.le@gymsystem.vn",
-        "phone": "0901234567",
-        "role": "STAFF",
-        "status": "Hoạt động",
-    },
-    {
-        "username": "pt_hung",
-        "name": "Nguyễn Văn Hưng",
-        "email": "hung.pt@gymsystem.vn",
-        "phone": "0900000002",
-        "role": "PT",
-        "status": "Hoạt động",
-    },
-    {
-        "username": "pt_mai",
-        "name": "Trần Thị Mai",
-        "email": "mai.pt@gymsystem.vn",
-        "phone": "0903344556",
-        "role": "PT",
-        "status": "Hoạt động",
-    },
-]
-
 
 class SettingsPage(QWidget):
     """User account management and role-based access control page."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(
+        self,
+        parent=None,
+        staff_service: Optional[StaffDirectoryService] = None,
+    ) -> None:
         super().__init__(parent)
+        self.presenter = SettingsPresenter(
+            view=self, staff_service=staff_service
+        )
+        self.staff_service = self.presenter.staff_service
 
         main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(24, 24, 24, 24)
         main_layout.setSpacing(24)
 
-        # LEFT COLUMN (380px): Add Staff Form
         left_card = QFrame()
         left_card.setObjectName("cardFrame")
         left_card.setFixedWidth(380)
@@ -91,7 +66,6 @@ class SettingsPage(QWidget):
         )
         l_layout.addWidget(lbl_title)
 
-        # Current admin badge (1:1 with SettingsPage.xaml)
         admin_badge = QFrame()
         admin_badge.setObjectName("adminBadgeFrame")
         admin_badge.setStyleSheet(f"""
@@ -135,7 +109,6 @@ class SettingsPage(QWidget):
         )
         l_layout.addWidget(lbl_add_sub)
 
-        # Form Inputs (Each explicitly 38px height)
         l_layout.addWidget(QLabel("Tên đăng nhập (*):"))
         self.txt_username = QLineEdit()
         self.txt_username.setFixedHeight(38)
@@ -189,14 +162,12 @@ class SettingsPage(QWidget):
 
         main_layout.addWidget(left_card)
 
-        # RIGHT COLUMN: Staff Table
         right_card = QFrame()
         right_card.setObjectName("cardFrame")
         r_layout = QVBoxLayout(right_card)
         r_layout.setContentsMargins(20, 20, 20, 20)
         r_layout.setSpacing(14)
 
-        # Header Row (Title on left, Refresh Button on right)
         right_header = QHBoxLayout()
         right_header.setSpacing(12)
 
@@ -249,8 +220,9 @@ class SettingsPage(QWidget):
         self.render_table()
 
     def render_table(self) -> None:
-        self.table.setRowCount(len(STAFF_LIST))
-        for row, s in enumerate(STAFF_LIST):
+        staff_list = self.presenter.list_staff()
+        self.table.setRowCount(len(staff_list))
+        for row, s in enumerate(staff_list):
             self.table.setItem(row, 0, QTableWidgetItem(s["username"]))
             self.table.setItem(row, 1, QTableWidgetItem(s["name"]))
 
@@ -269,7 +241,6 @@ class SettingsPage(QWidget):
             )
             self.table.setItem(row, 4, st_item)
 
-            # Action buttons in cell container (prevents layout clipping)
             btn_edit = QPushButton("Sửa")
             btn_edit.setProperty("tableAction", True)
             btn_edit.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -297,20 +268,14 @@ class SettingsPage(QWidget):
             self.table.setCellWidget(row, 5, action_widget)
 
     def open_edit_user(self, idx: int) -> None:
-        staff = STAFF_LIST[idx]
-        user_name = staff['username']
         QMessageBox.information(
             self,
             "Sửa Thông Tin Tài Khoản",
-            f"Chỉnh sửa nhân sự: {staff['name']} (@{user_name})\n"
-            f"Vai trò: {staff['role']} | Email: {staff.get('email', '—')}\n"
-            "Form cập nhật hồ sơ và phân quyền đang sẵn sàng kết nối.",
+            self.presenter.get_edit_summary(idx),
         )
 
     def _toggle_status(self, idx: int) -> None:
-        staff = STAFF_LIST[idx]
-        new_st = "Tạm khóa" if staff["status"] == "Hoạt động" else "Hoạt động"
-        staff["status"] = new_st
+        staff, new_st = self.presenter.toggle_staff_status(idx)
         self.render_table()
         QMessageBox.information(
             self,
@@ -321,33 +286,23 @@ class SettingsPage(QWidget):
 
     def add_staff(self) -> None:
         u = self.txt_username.text().strip()
-        n = self.txt_fullname.text().strip()
-        e = self.txt_email.text().strip()
-        p = self.txt_phone.text().strip()
-        _pwd = self.txt_password.text().strip()
-        r_text = self.cbo_role.currentText()
-        r = (
-            "PT" if "PT" in r_text
-            else ("ADMIN" if "ADMIN" in r_text else "STAFF")
-        )
-
-        if not u or not n:
+        try:
+            self.presenter.create_staff(
+                username=u,
+                full_name=self.txt_fullname.text(),
+                email=self.txt_email.text(),
+                phone=self.txt_phone.text(),
+                password=self.txt_password.text(),
+                role_text=self.cbo_role.currentText(),
+            )
+        except ValidationException as exc:
             QMessageBox.warning(
                 self,
                 "Thiếu Thông Tin",
-                "Vui lòng nhập tên đăng nhập và họ tên!",
+                exc.message,
             )
             return
 
-        STAFF_LIST.append({
-            "username": u,
-            "name": n,
-            "email": e or f"{u}@gymsystem.vn",
-            "phone": p or "—",
-            "password": _pwd or "staff123",
-            "role": r,
-            "status": "Hoạt động",
-        })
         self.render_table()
         self.txt_username.clear()
         self.txt_fullname.clear()

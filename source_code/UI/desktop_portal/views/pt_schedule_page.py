@@ -3,7 +3,7 @@
 Matches 1:1 with Desktop/Views/PtSchedulePage.xaml.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from PyQt6.QtCore import QDate, Qt
 from PyQt6.QtGui import QColor
@@ -22,7 +22,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from mock_data import MEMBERS, SCHEDULE_SLOTS, TRAINERS
+from desktop_portal.presenters.admin_pages_presenters import PtSchedulePresenter
+from exceptions import ValidationException
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     STATUS_SUCCESS,
@@ -34,16 +35,17 @@ from styles.color_tokens import (
 class PtSchedulePage(QWidget):
     """PT schedule coordinator, booking, and weekly calendar view."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, schedule_service=None) -> None:
         super().__init__(parent)
+        self.presenter = PtSchedulePresenter(
+            view=self, schedule_service=schedule_service
+        )
+        self.schedule_service = self.presenter.schedule_service
 
         main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(24, 24, 24, 24)
         main_layout.setSpacing(24)
 
-        # =============================================================
-        # LEFT COLUMN (380px): PT Selector & Booking Guardrail
-        # =============================================================
         filter_card = QFrame()
         filter_card.setObjectName("cardFrame")
         filter_card.setFixedWidth(380)
@@ -57,19 +59,17 @@ class PtSchedulePage(QWidget):
         )
         f_layout.addWidget(lbl_title)
 
-        # 1. Huấn luyện viên phụ trách
         lbl_pt = QLabel("Huấn luyện viên phụ trách (*):")
         lbl_pt.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         f_layout.addWidget(lbl_pt)
 
         self.cbo_pt = QComboBox()
         self.cbo_pt.setFixedHeight(38)
-        for pt in TRAINERS:
+        for pt in self.presenter.list_trainers():
             self.cbo_pt.addItem(pt["name"], pt)
         self.cbo_pt.currentIndexChanged.connect(self.update_schedule)
         f_layout.addWidget(self.cbo_pt)
 
-        # 2. Ngày dạy
         lbl_date = QLabel("Ngày dạy (*):")
         lbl_date.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         f_layout.addWidget(lbl_date)
@@ -80,21 +80,19 @@ class PtSchedulePage(QWidget):
         self.date_picker.setDate(QDate.currentDate())
         f_layout.addWidget(self.date_picker)
 
-        # 3. Hội viên đặt ca
         lbl_member = QLabel("Hội viên đặt ca (*):")
         lbl_member.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         f_layout.addWidget(lbl_member)
 
         self.cbo_member = QComboBox()
         self.cbo_member.setFixedHeight(38)
-        for m in MEMBERS:
+        for m in self.presenter.list_members():
             left_sessions = m.get("sessions_left", 0)
             self.cbo_member.addItem(
                 f"{m['name']} • Còn {left_sessions} buổi", m
             )
         f_layout.addWidget(self.cbo_member)
 
-        # 4. Khung giờ bắt đầu & kết thúc
         time_layout = QHBoxLayout()
         time_layout.setSpacing(12)
 
@@ -144,16 +142,12 @@ class PtSchedulePage(QWidget):
 
         main_layout.addWidget(filter_card)
 
-        # =============================================================
-        # RIGHT COLUMN (Flex): Scheduled Slots List in cardFrame
-        # =============================================================
         right_card = QFrame()
         right_card.setObjectName("cardFrame")
         r_layout = QVBoxLayout(right_card)
         r_layout.setContentsMargins(20, 20, 20, 20)
         r_layout.setSpacing(14)
 
-        # Header Row
         right_header = QHBoxLayout()
         right_header.setSpacing(12)
 
@@ -188,7 +182,6 @@ class PtSchedulePage(QWidget):
         right_header.addWidget(btn_refresh)
         r_layout.addLayout(right_header)
 
-        # Timetable Table
         self.table = QTableWidget()
         self.table.setColumnCount(4)
         self.table.setHorizontalHeaderLabels([
@@ -213,9 +206,7 @@ class PtSchedulePage(QWidget):
         if not pt_data:
             return
 
-        filtered_slots = [
-            s for s in SCHEDULE_SLOTS if s.get("pt") == pt_data["name"]
-        ]
+        filtered_slots = self.presenter.get_trainer_slots(pt_data["name"])
         self.table.setRowCount(len(filtered_slots))
         for row, slot in enumerate(filtered_slots):
             time_item = QTableWidgetItem(slot["time"])
@@ -234,7 +225,6 @@ class PtSchedulePage(QWidget):
                 st_item.setForeground(QColor(ACCENT_PRIMARY))
             self.table.setItem(row, 2, st_item)
 
-            # Action Buttons: Chi Tiết & Xác Nhận
             btn_detail = QPushButton("Chi Tiết")
             btn_detail.setProperty("tableAction", True)
             btn_detail.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -266,20 +256,19 @@ class PtSchedulePage(QWidget):
         end = self.cbo_end_time.currentText()
         slot_date = self.date_picker.date().toString("dd/MM/yyyy")
 
-        if not pt_data or not member_data:
-            QMessageBox.warning(
-                self, "Thiếu Dữ Liệu", "Vui lòng chọn HLV và hội viên!"
+        try:
+            self.presenter.book_slot(
+                pt_data=pt_data,
+                member_data=member_data,
+                start_time=start,
+                end_time=end,
+                slot_date=slot_date,
             )
+        except ValidationException as exc:
+            QMessageBox.warning(self, "Thiếu Dữ Liệu", exc.message)
             return
 
         time_range = f"{start} - {end}"
-        SCHEDULE_SLOTS.append({
-            "pt": pt_data["name"],
-            "time": time_range,
-            "member": member_data["name"],
-            "status": "Đã xác nhận",
-            "date": slot_date,
-        })
         self.update_schedule()
         QMessageBox.information(
             self,
@@ -291,9 +280,9 @@ class PtSchedulePage(QWidget):
         )
 
     def confirm_slot(self, slot: Dict[str, Any]) -> None:
-        slot["status"] = "Đã xác nhận"
+        self.presenter.confirm_slot(slot)
         self.update_schedule()
-        member_name = slot.get('member') or 'HLV'
+        member_name = slot.get("member") or "HLV"
         QMessageBox.information(
             self,
             "Xác Nhận Ca Tập",
@@ -301,30 +290,15 @@ class PtSchedulePage(QWidget):
         )
 
     def show_slot_detail(self, slot: Dict[str, Any]) -> None:
-        pt_name = slot.get("pt", "HLV")
-        member = slot.get("member") or "Chưa có hội viên"
         QMessageBox.information(
             self,
             "Chi Tiết Buổi Tập",
-            f"Khung giờ: {slot['time']}\n"
-            f"Huấn luyện viên: {pt_name}\n"
-            f"Hội viên: {member}\n"
-            f"Trạng thái: {slot['status']}",
+            self.presenter.format_slot_detail(slot),
         )
 
     def open_trainer_list(self) -> None:
-        info_lines: List[str] = []
-        for t in TRAINERS:
-            rating = t.get("rating", 5.0)
-            info_lines.append(
-                f"• {t['name']} ({rating} ⭐)"
-            )
-        msg_content = (
-            "Danh sách HLV phụ trách tại trung tâm:\n\n"
-            + "\n".join(info_lines)
-        )
         QMessageBox.information(
             self,
             "Danh Sách Huấn Luyện Viên",
-            msg_content,
+            self.presenter.format_trainer_list(),
         )

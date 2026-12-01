@@ -10,11 +10,12 @@ from styles.color_tokens import (
     TEXT_PRIMARY, TEXT_SECONDARY, CARD_BG, LAYER_BG, 
     BORDER_SUBTLE, ACCENT_PRIMARY, STATUS_SUCCESS
 )
-from mock_data import PACKAGES
+from services.portal_mock_services import PackageCatalogService
 
 class PackagePlansPage(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, package_service=None):
         super().__init__(parent)
+        self.package_service = package_service or PackageCatalogService()
         
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(24, 24, 24, 24)
@@ -51,7 +52,7 @@ class PackagePlansPage(QWidget):
         grid = QGridLayout(container)
         grid.setSpacing(16)
         
-        for idx, pkg in enumerate(PACKAGES):
+        for idx, pkg in enumerate(self.package_service.list_packages()):
             card = QFrame()
             card.setObjectName("cardFrame")
             card.setStyleSheet(f"""
