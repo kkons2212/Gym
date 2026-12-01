@@ -13,12 +13,12 @@ from styles.color_tokens import (
     DIALOG_BG, BORDER_SUBTLE, TEXT_PRIMARY, TEXT_SECONDARY, 
     ACCENT_PRIMARY
 )
-from mock_data import MEMBERS, TRAINERS
 from exceptions import DatabaseTransactionException
 from models.member_subscription import MemberSubscription
 from repositories.user_repository import UserRepository
 from repositories.subscription_repository import SubscriptionRepository
 from repositories.package_plan_repository import PackagePlanRepository
+from services.portal_mock_services import PtScheduleService
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +53,7 @@ class LoginWindow(QMainWindow):
         user_repo=None,
         subscription_repo=None,
         package_repo=None,
+        pt_schedule_service=None,
     ):
         super().__init__(parent)
         self.role = role.upper()
@@ -60,6 +61,7 @@ class LoginWindow(QMainWindow):
         self._user_repo = user_repo
         self._subscription_repo = subscription_repo
         self._package_repo = package_repo
+        self._pt_schedule_service = pt_schedule_service
         
         self.setWindowTitle(f"{self.cfg['title']} • Gym Management")
         self.setFixedSize(460, 500)
@@ -297,8 +299,18 @@ class LoginWindow(QMainWindow):
                 raise
 
         elif self.role == "PT":
-            found = next((pt for pt in TRAINERS if username.lower() in pt["name"].lower() or username.lower() in pt["id"].lower()), None)
-            user_data["pt"] = found or TRAINERS[0]
+            pt_service = self._pt_schedule_service or PtScheduleService()
+            trainers = pt_service.list_trainers()
+            found = next(
+                (
+                    pt
+                    for pt in trainers
+                    if username.lower() in pt["name"].lower()
+                    or username.lower() in pt["id"].lower()
+                ),
+                None,
+            )
+            user_data["pt"] = found or (trainers[0] if trainers else {})
             
         self.login_success.emit(user_data)
         self.close()

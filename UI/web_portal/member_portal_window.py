@@ -29,7 +29,8 @@ from PyQt6.QtWidgets import (
 
 from components.chart_widget import ChartWidget
 from components.qr_widget import QRWidget
-from mock_data import MEMBERS, TRAINERS
+from services.portal_mock_services import PtPortalService, PtScheduleService
+from services.workout_history_service import WorkoutHistoryService
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     BORDER_SUBTLE,
@@ -47,11 +48,30 @@ class MemberPortalWindow(QMainWindow):
         subscription_repo: Optional[Any] = None,
         check_in_repo: Optional[Any] = None,
         parent=None,
+        pt_session_repo: Optional[Any] = None,
+        workout_history_service: Optional[WorkoutHistoryService] = None,
+        pt_portal_service: Optional[PtPortalService] = None,
+        pt_schedule_service: Optional[PtScheduleService] = None,
     ):
         super().__init__(parent)
-        self.member = dict(current_member or MEMBERS[0])
+        self.pt_portal_service = pt_portal_service or PtPortalService()
+        self.pt_schedule_service = pt_schedule_service or PtScheduleService()
+        default_member = (
+            self.pt_portal_service.search_students("")[0]
+            if current_member is None
+            else {}
+        )
+        self.member = dict(current_member or default_member)
         self.subscription_repo = subscription_repo
         self.check_in_repo = check_in_repo
+        self.pt_session_repo = pt_session_repo
+        self.workout_history_service = (
+            workout_history_service
+            or WorkoutHistoryService(
+                check_in_repo=check_in_repo,
+                pt_session_repo=pt_session_repo,
+            )
+        )
 
         # Determine active subscription status
         self._has_active_sub = self._evaluate_active_subscription()
@@ -481,7 +501,7 @@ class MemberPortalWindow(QMainWindow):
 
         f_layout.addWidget(QLabel("1. Chọn Huấn Luyện Viên:"))
         self.cbo_booking_pt = QComboBox()
-        for pt in TRAINERS:
+        for pt in self.pt_schedule_service.list_trainers():
             self.cbo_booking_pt.addItem(pt["name"], pt)
         f_layout.addWidget(self.cbo_booking_pt)
 
@@ -727,98 +747,12 @@ class MemberPortalWindow(QMainWindow):
         return tab
 
     def _load_workout_events(self, pt_name: str) -> list:
-        """Query real check-in logs and PT sessions by member's username from database.
-        
-        Strict rule: If it doesn't have info in the database, DO NOT load mock data.
-        """
+        """Load live check-in logs and PT sessions via WorkoutHistoryService."""
         username = self.member.get("username") or self.member.get("code")
-        repo = self.check_in_repo
-        if repo is None:
-            try:
-                from repositories.check_in_repository import CheckInRepository
-                repo = CheckInRepository()
-            except Exception:
-                repo = None
-
-        real_checkins = []
-        if repo and username:
-            try:
-                logs = []
-                if hasattr(repo, "get_logs_by_username"):
-                    logs = repo.get_logs_by_username(username)
-                elif hasattr(repo, "execute_query"):
-                    logs = repo.execute_query(
-                        "SELECT `CheckInId` AS `check_in_id`, `check_in_at`, "
-                        "`Status` AS `status`, `DenialReason` AS `denial_reason`, "
-                        "`SubscriptionId` AS `subscription_id`, `UserName` AS `username` "
-                        "FROM `CheckInLog` "
-                        "WHERE `UserName` = %s "
-                        "ORDER BY `check_in_at` DESC, `CheckInId` DESC LIMIT 50",
-                        (username,),
-                    )
-                for log in logs:
-                    t = log.get("check_in_at")
-                    time_str = (
-                        t.strftime("%d/%m/%Y %H:%M")
-                        if hasattr(t, "strftime")
-                        else str(t or "—")
-                    )
-                    status = log.get("status") or log.get("Status") or "SUCCESS"
-                    is_ok = status in ("SUCCESS", "Hợp lệ")
-                    denial = log.get("denial_reason") or log.get("DenialReason")
-                    status_text = (
-                        "Hợp lệ"
-                        if is_ok
-                        else f"Từ chối ({denial or 'Không hợp lệ'})"
-                    )
-                    real_checkins.append({
-                        "time": time_str,
-                        "type": "CHECKIN",
-                        "badge": "Vào Cửa Phòng Tập",
-                        "title": "Điểm danh vào cổng phòng gym",
-                        "detail": (
-                            "Phương thức: Quét mã QR tại cổng kiểm soát - "
-                            f"{status_text}"
-                        ),
-                    })
-            except Exception:
-                real_checkins = []
-
-        # Query PT training sessions from database if table exists
-        real_pt_sessions = []
-        if repo and username and hasattr(repo, "execute_query"):
-            try:
-                pt_rows = repo.execute_query(
-                    "SELECT s.`PTSessionId`, s.`SessionStartTime`, s.`SessionEndTime`, "
-                    "s.`Status`, s.`WorkoutNotes`, u.`FullName` AS pt_name "
-                    "FROM `PTTrainingSession` s "
-                    "LEFT JOIN `User` u ON s.`PtID` = u.`UserName` "
-                    "WHERE s.`MemberID` = %s "
-                    "ORDER BY s.`SessionStartTime` DESC LIMIT 50",
-                    (username,),
-                )
-                for row in pt_rows:
-                    t_start = row.get("SessionStartTime")
-                    time_str = (
-                        t_start.strftime("%d/%m/%Y %H:%M")
-                        if hasattr(t_start, "strftime")
-                        else str(t_start or "—")
-                    )
-                    trainer = row.get("pt_name") or pt_name or "HLV"
-                    status = row.get("Status") or "Hoàn tất"
-                    notes = row.get("WorkoutNotes") or "Tập luyện cùng HLV cá nhân"
-                    real_pt_sessions.append({
-                        "time": time_str,
-                        "type": "PT",
-                        "badge": "Tập Luyện PT 1-1",
-                        "title": f"Buổi tập cùng HLV {trainer}",
-                        "detail": f"Trạng thái: {status} • {notes}",
-                    })
-            except Exception:
-                real_pt_sessions = []
-
-        # Return strictly live database records (do not load mock data!)
-        return real_checkins + real_pt_sessions
+        return self.workout_history_service.get_workout_events(
+            username=username,
+            default_pt_name=pt_name,
+        )
 
     def apply_history_filter(self, filter_type: str) -> None:
         active_style = (
@@ -840,16 +774,9 @@ class MemberPortalWindow(QMainWindow):
             active_style if filter_type == "PT" else inactive_style
         )
 
-        if filter_type == "CHECKIN":
-            filtered = [
-                ev for ev in self.workout_events if ev["type"] == "CHECKIN"
-            ]
-        elif filter_type == "PT":
-            filtered = [
-                ev for ev in self.workout_events if ev["type"] == "PT"
-            ]
-        else:
-            filtered = self.workout_events
+        filtered = self.workout_history_service.filter_events(
+            self.workout_events, filter_type
+        )
 
         if not filtered:
             self.history_table.setRowCount(0)

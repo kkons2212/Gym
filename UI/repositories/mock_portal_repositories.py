@@ -10,8 +10,42 @@ from copy import deepcopy
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from desktop_portal.views.settings_page import STAFF_LIST
 from mock_data import INVOICES, MEMBERS, PACKAGES, SCHEDULE_SLOTS, TRAINERS
+
+STAFF_LIST: List[Dict[str, Any]] = [
+    {
+        "username": "admin",
+        "name": "Nguyễn Quản Trị",
+        "email": "admin@gymsystem.vn",
+        "phone": "0900000001",
+        "role": "ADMIN",
+        "status": "Hoạt động",
+    },
+    {
+        "username": "admin02",
+        "name": "Lê Thị Thu Ngân",
+        "email": "ngan.le@gymsystem.vn",
+        "phone": "0901234567",
+        "role": "STAFF",
+        "status": "Hoạt động",
+    },
+    {
+        "username": "pt_hung",
+        "name": "Nguyễn Văn Hưng",
+        "email": "hung.pt@gymsystem.vn",
+        "phone": "0900000002",
+        "role": "PT",
+        "status": "Hoạt động",
+    },
+    {
+        "username": "pt_mai",
+        "name": "Trần Thị Mai",
+        "email": "mai.pt@gymsystem.vn",
+        "phone": "0903344556",
+        "role": "PT",
+        "status": "Hoạt động",
+    },
+]
 
 
 class MockPackagePlanRepository:

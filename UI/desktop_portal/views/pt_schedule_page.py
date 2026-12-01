@@ -22,7 +22,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from mock_data import MEMBERS, SCHEDULE_SLOTS, TRAINERS
+from exceptions import ValidationException
+from services.portal_mock_services import PtScheduleService
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     STATUS_SUCCESS,
@@ -34,8 +35,9 @@ from styles.color_tokens import (
 class PtSchedulePage(QWidget):
     """PT schedule coordinator, booking, and weekly calendar view."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, schedule_service=None) -> None:
         super().__init__(parent)
+        self.schedule_service = schedule_service or PtScheduleService()
 
         main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(24, 24, 24, 24)
@@ -64,7 +66,7 @@ class PtSchedulePage(QWidget):
 
         self.cbo_pt = QComboBox()
         self.cbo_pt.setFixedHeight(38)
-        for pt in TRAINERS:
+        for pt in self.schedule_service.list_trainers():
             self.cbo_pt.addItem(pt["name"], pt)
         self.cbo_pt.currentIndexChanged.connect(self.update_schedule)
         f_layout.addWidget(self.cbo_pt)
@@ -87,7 +89,7 @@ class PtSchedulePage(QWidget):
 
         self.cbo_member = QComboBox()
         self.cbo_member.setFixedHeight(38)
-        for m in MEMBERS:
+        for m in self.schedule_service.list_members():
             left_sessions = m.get("sessions_left", 0)
             self.cbo_member.addItem(
                 f"{m['name']} • Còn {left_sessions} buổi", m
@@ -213,9 +215,9 @@ class PtSchedulePage(QWidget):
         if not pt_data:
             return
 
-        filtered_slots = [
-            s for s in SCHEDULE_SLOTS if s.get("pt") == pt_data["name"]
-        ]
+        filtered_slots = self.schedule_service.get_trainer_slots(
+            pt_data["name"]
+        )
         self.table.setRowCount(len(filtered_slots))
         for row, slot in enumerate(filtered_slots):
             time_item = QTableWidgetItem(slot["time"])
@@ -266,20 +268,19 @@ class PtSchedulePage(QWidget):
         end = self.cbo_end_time.currentText()
         slot_date = self.date_picker.date().toString("dd/MM/yyyy")
 
-        if not pt_data or not member_data:
-            QMessageBox.warning(
-                self, "Thiếu Dữ Liệu", "Vui lòng chọn HLV và hội viên!"
+        try:
+            self.schedule_service.book_slot(
+                pt_data=pt_data,
+                member_data=member_data,
+                start_time=start,
+                end_time=end,
+                slot_date=slot_date,
             )
+        except ValidationException as exc:
+            QMessageBox.warning(self, "Thiếu Dữ Liệu", exc.message)
             return
 
         time_range = f"{start} - {end}"
-        SCHEDULE_SLOTS.append({
-            "pt": pt_data["name"],
-            "time": time_range,
-            "member": member_data["name"],
-            "status": "Đã xác nhận",
-            "date": slot_date,
-        })
         self.update_schedule()
         QMessageBox.information(
             self,
@@ -291,6 +292,11 @@ class PtSchedulePage(QWidget):
         )
 
     def confirm_slot(self, slot: Dict[str, Any]) -> None:
+        self.schedule_service.confirm_slot(
+            pt_name=slot.get("pt", ""),
+            time_range=slot.get("time", ""),
+            member_name=slot.get("member"),
+        )
         slot["status"] = "Đã xác nhận"
         self.update_schedule()
         member_name = slot.get('member') or 'HLV'
@@ -314,7 +320,7 @@ class PtSchedulePage(QWidget):
 
     def open_trainer_list(self) -> None:
         info_lines: List[str] = []
-        for t in TRAINERS:
+        for t in self.schedule_service.list_trainers():
             rating = t.get("rating", 5.0)
             info_lines.append(
                 f"• {t['name']} ({rating} ⭐)"

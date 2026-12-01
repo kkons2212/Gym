@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from mock_data import INVOICES
+from services.portal_mock_services import InvoiceHistoryService
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     STATUS_DANGER,
@@ -33,8 +33,9 @@ from styles.color_tokens import (
 class InvoiceHistoryPage(QWidget):
     """Invoice history lookup, receipt reprint, and status filtering page."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, invoice_service=None) -> None:
         super().__init__(parent)
+        self.invoice_service = invoice_service or InvoiceHistoryService()
 
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(24, 24, 24, 24)
@@ -105,7 +106,9 @@ class InvoiceHistoryPage(QWidget):
         btn_refresh = QPushButton("Làm mới")
         btn_refresh.setFixedHeight(40)
         btn_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_refresh.clicked.connect(lambda: self.render_table(INVOICES))
+        btn_refresh.clicked.connect(
+            lambda: self.render_table(self.invoice_service.list_invoices())
+        )
         toolbar.addWidget(btn_refresh)
 
         main_layout.addLayout(toolbar)
@@ -134,7 +137,7 @@ class InvoiceHistoryPage(QWidget):
         self.table.verticalHeader().setDefaultSectionSize(48)
         main_layout.addWidget(self.table)
 
-        self.render_table(INVOICES)
+        self.render_table(self.invoice_service.list_invoices())
 
     def _set_filter(self, tag: str) -> None:
         self._filter_tag = tag
@@ -215,6 +218,7 @@ class InvoiceHistoryPage(QWidget):
             QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
+            self.invoice_service.refund_invoice(invoice["code"])
             invoice["status"] = "Đã hoàn tiền"
             self.filter_table()
             QMessageBox.information(
@@ -224,23 +228,8 @@ class InvoiceHistoryPage(QWidget):
             )
 
     def filter_table(self) -> None:
-        q = self.txt_search.text().lower()
-        filtered = []
-        for inv in INVOICES:
-            status_text = inv.get("status", "Đã thanh toán")
-            is_paid = status_text in ("Đã thanh toán", "PAID")
-
-            if self._filter_tag == "PAID" and not is_paid:
-                continue
-            if self._filter_tag == "REFUNDED" and is_paid:
-                continue
-
-            matches_query = (
-                q in inv["code"].lower()
-                or q in inv["member_name"].lower()
-                or q in inv.get("package_name", "").lower()
-            )
-            if matches_query:
-                filtered.append(inv)
-
+        filtered = self.invoice_service.filter_invoices(
+            status_filter=self._filter_tag,
+            query=self.txt_search.text(),
+        )
         self.render_table(filtered)

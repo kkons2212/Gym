@@ -12,10 +12,13 @@ from styles.color_tokens import (
 )
 from components.stat_card import StatCard
 from components.chart_widget import ChartWidget
+from services.portal_mock_services import DashboardReportService
 
 class DashboardPage(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, report_service=None):
         super().__init__(parent)
+        self.report_service = report_service or DashboardReportService()
+        snapshot = self.report_service.get_dashboard_snapshot()
         
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(24, 24, 24, 24)
@@ -64,15 +67,15 @@ class DashboardPage(QWidget):
         kpi_grid = QGridLayout()
         kpi_grid.setSpacing(16)
         
-        card_rev = StatCard("Doanh Thu Tháng Này", "184,500,000 đ", "Tăng 18.2% so với tháng trước", "+18.2%", True)
-        card_mem = StatCard("Hội Viên Đang Hoạt Động", "1,248", "64 hội viên đăng ký mới tuần này", "+5.4%", True)
-        card_pt = StatCard("Buổi PT Hoàn Tất", "382 buổi", "Tỷ lệ tham gia đúng hẹn 98.4%", "+3.1%", True)
-        card_in = StatCard("Lượt Check-in Hôm Nay", "142 lượt", "Đạt 85% công suất tối đa phòng tập", "Ổn định", True)
-        
-        kpi_grid.addWidget(card_rev, 0, 0)
-        kpi_grid.addWidget(card_mem, 0, 1)
-        kpi_grid.addWidget(card_pt, 0, 2)
-        kpi_grid.addWidget(card_in, 0, 3)
+        for col_idx, card_data in enumerate(snapshot["kpi_cards"]):
+            stat_card = StatCard(
+                card_data["title"],
+                card_data["value"],
+                card_data["subtitle"],
+                card_data["delta"],
+                card_data["positive"],
+            )
+            kpi_grid.addWidget(stat_card, 0, col_idx)
         content_layout.addLayout(kpi_grid)
         
         # 2. Charts Row (Peak Hours & Revenue Distribution)
@@ -81,16 +84,18 @@ class DashboardPage(QWidget):
         
         # Peak Hours Chart
         self.chart_peak = ChartWidget(width=6, height=3.5)
-        hours = [f"{h:02d}h" for h in range(6, 22)]
-        checkins = [12, 28, 45, 30, 18, 15, 20, 22, 35, 58, 82, 95, 70, 48, 25, 10]
-        self.chart_peak.plot_peak_hours(hours, checkins)
+        peak_hours = snapshot["peak_hours"]
+        self.chart_peak.plot_peak_hours(
+            peak_hours["hours"], peak_hours["checkins"]
+        )
         charts_row.addWidget(self.chart_peak, 6)
         
         # Revenue Breakdown Pie Chart
         self.chart_pie = ChartWidget(width=4, height=3.5)
-        pkgs = ["VIP Platinum", "PT 1-1", "Standard 3M", "Standard 1M", "Khác"]
-        shares = [42, 28, 16, 10, 4]
-        self.chart_pie.plot_revenue_breakdown(pkgs, shares)
+        revenue_breakdown = snapshot["revenue_breakdown"]
+        self.chart_pie.plot_revenue_breakdown(
+            revenue_breakdown["packages"], revenue_breakdown["shares"]
+        )
         charts_row.addWidget(self.chart_pie, 4)
         
         content_layout.addLayout(charts_row)
@@ -106,12 +111,7 @@ class DashboardPage(QWidget):
         sum_title.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 13px; font-weight: bold;")
         sum_layout.addWidget(sum_title)
         
-        metrics = [
-            ("Tổng số hóa đơn giao dịch:", "342 hóa đơn"),
-            ("Giá trị đơn hàng trung bình (AOV):", "1,850,000 đ"),
-            ("Tỷ lệ gia hạn hợp đồng (Renewal rate):", "78.6%"),
-            ("Đánh giá trung bình từ học viên PT:", "4.92 / 5.0 ⭐ (186 lượt đánh giá)"),
-        ]
+        metrics = snapshot["operational_summary"]
         
         for k, v in metrics:
             row = QHBoxLayout()

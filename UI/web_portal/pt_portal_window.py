@@ -8,8 +8,6 @@ Trainer (PT) Portal Window: Cổng dịch vụ huấn luyện viên cá nhân.
 - InBody Measurement Entry Modal (InBodyEntryModal.razor)
 """
 
-from datetime import datetime, timedelta
-
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
@@ -32,7 +30,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from mock_data import MEMBERS, TRAINERS
+from exceptions import ValidationException
+from services.portal_mock_services import PtPortalService
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     TEXT_PRIMARY,
@@ -108,9 +107,10 @@ class InBodyEntryDialog(QDialog):
 class PtPortalWindow(QMainWindow):
     switch_portal_requested = pyqtSignal()
 
-    def __init__(self, current_pt=None, parent=None):
+    def __init__(self, current_pt=None, parent=None, pt_portal_service=None):
         super().__init__(parent)
-        self.pt = current_pt or TRAINERS[0]
+        self.pt_portal_service = pt_portal_service or PtPortalService()
+        self.pt = current_pt or self.pt_portal_service.get_default_pt()
         self.setWindowTitle(
             f"Cổng Huấn Luyện Viên (PT) • Gym Trainer Portal "
             f"({self.pt['name']})"
@@ -118,11 +118,9 @@ class PtPortalWindow(QMainWindow):
         self.resize(1180, 780)
 
         # Calculate standard week days (Monday to Sunday)
-        self.today = datetime.today().date()
-        self.monday = self.today - timedelta(days=self.today.weekday())
-        self.week_days = [
-            self.monday + timedelta(days=i) for i in range(7)
-        ]
+        self.week_days = self.pt_portal_service.get_week_days()
+        self.monday = self.week_days[0]
+        self.today = self.pt_portal_service.pt_portal_repo.get_today()
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -159,93 +157,8 @@ class PtPortalWindow(QMainWindow):
         nav.addWidget(btn_logout)
         main_layout.addLayout(nav)
 
-        # Initialize mock schedule data with explicit dates
-        self.schedule_sessions = [
-            {
-                "date": self.week_days[0],
-                "time": "08:00 - 09:00",
-                "member": "Trần Thị Thu Thảo",
-                "topic": "Khởi động & Cardio sức bền",
-                "status": "Đã hoàn thành",
-            },
-            {
-                "date": self.week_days[1],
-                "time": "09:00 - 10:00",
-                "member": "Lê Anh Tuấn",
-                "topic": "Tăng cơ lưng xô & tay trước",
-                "status": "Đã hoàn thành",
-            },
-            {
-                "date": self.week_days[2],
-                "time": "07:00 - 08:00",
-                "member": "Nguyễn Hoàng Nam",
-                "topic": "Tăng cơ ngực & tay sau",
-                "status": "Đã xác nhận",
-            },
-            {
-                "date": self.week_days[2],
-                "time": "09:00 - 10:00",
-                "member": "Hoàng Văn Đạt",
-                "topic": "Cardio HIIT & giảm mỡ",
-                "status": "Đã xác nhận",
-            },
-            {
-                "date": self.week_days[2],
-                "time": "15:00 - 16:00",
-                "member": "",
-                "topic": "Sẵn sàng nhận học viên",
-                "status": "Còn trống",
-            },
-            {
-                "date": self.week_days[2],
-                "time": "18:00 - 19:00",
-                "member": "Lê Quốc Thịnh",
-                "topic": "Chân đùi & Squat chuyên sâu",
-                "status": "Đã xác nhận",
-            },
-            {
-                "date": self.week_days[3],
-                "time": "08:00 - 09:00",
-                "member": "Vũ Mai Phương",
-                "topic": "Giáo án mông đùi nữ",
-                "status": "Đã xác nhận",
-            },
-            {
-                "date": self.week_days[3],
-                "time": "17:30 - 18:30",
-                "member": "Đỗ Bích Ngọc",
-                "topic": "Thể lực & Core bụng",
-                "status": "Đã xác nhận",
-            },
-            {
-                "date": self.week_days[4],
-                "time": "07:00 - 08:00",
-                "member": "Phạm Quốc Dũng",
-                "topic": "Phục hồi chức năng cơ",
-                "status": "Đã xác nhận",
-            },
-            {
-                "date": self.week_days[4],
-                "time": "18:00 - 19:00",
-                "member": "Nguyễn Hoàng Nam",
-                "topic": "Kiểm tra form Deadlift",
-                "status": "Đã xác nhận",
-            },
-            {
-                "date": self.week_days[5],
-                "time": "09:00 - 10:00",
-                "member": "Hoàng Văn Đạt",
-                "topic": "Tổng hợp toàn thân",
-                "status": "Đã xác nhận",
-            },
-            {
-                "date": self.week_days[6],
-                "time": "15:00 - 16:00",
-                "member": "",
-                "topic": "Ca trống cuối tuần",
-                "status": "Còn trống",
-            },
-        ]
+        # Load schedule data from PtPortalService
+        self.schedule_sessions = self.pt_portal_service.get_schedule_sessions()
 
         # 2. Main Tabs
         self.tabs = QTabWidget()
@@ -410,13 +323,9 @@ class PtPortalWindow(QMainWindow):
         self.render_schedule_table()
 
     def render_schedule_table(self):
-        if self.selected_schedule_date is None:
-            slots = self.schedule_sessions
-        else:
-            slots = [
-                s for s in self.schedule_sessions
-                if s["date"] == self.selected_schedule_date
-            ]
+        slots = self.pt_portal_service.get_schedule_sessions(
+            self.selected_schedule_date
+        )
 
         self.schedule_table.setRowCount(len(slots))
         for row, s in enumerate(slots):
@@ -502,7 +411,13 @@ class PtPortalWindow(QMainWindow):
             self.schedule_table.setCellWidget(row, 5, action_widget)
 
     def complete_session(self, slot_item):
+        self.pt_portal_service.complete_session(
+            slot_date=slot_item["date"],
+            time_range=slot_item["time"],
+            member_name=slot_item["member"],
+        )
         slot_item["status"] = "Đã hoàn thành"
+        self.schedule_sessions = self.pt_portal_service.get_schedule_sessions()
         self.render_schedule_table()
         QMessageBox.information(
             self,
@@ -512,6 +427,7 @@ class PtPortalWindow(QMainWindow):
         )
 
     def reload_schedule_tab(self):
+        self.schedule_sessions = self.pt_portal_service.get_schedule_sessions()
         self.render_schedule_table()
         QMessageBox.information(
             self, "Làm Mới", "Đã đồng bộ lại lịch dạy từ hệ thống!"
@@ -571,21 +487,11 @@ class PtPortalWindow(QMainWindow):
         self.students_table.setAlternatingRowColors(True)
 
         layout.addWidget(self.students_table)
-        self.render_students(MEMBERS)
+        self.render_students(self.pt_portal_service.search_students(""))
         return tab
 
     def filter_students(self, keyword: str):
-        kw = keyword.strip().lower()
-        if not kw:
-            self.render_students(MEMBERS)
-            return
-        matched = [
-            m for m in MEMBERS
-            if kw in m["name"].lower()
-            or kw in m["phone"]
-            or kw in m["code"].lower()
-        ]
-        self.render_students(matched)
+        self.render_students(self.pt_portal_service.search_students(keyword))
 
     def render_students(self, members):
         self.students_table.setRowCount(len(members))
@@ -800,81 +706,10 @@ class PtPortalWindow(QMainWindow):
         self.avail_table.setAlternatingRowColors(True)
         layout.addWidget(self.avail_table)
 
-        # Initial Mock Data for availability slots across the week
-        self.availability_slots = [
-            {
-                "date": self.week_days[0],
-                "time": "08:00 - 09:00",
-                "status": "BOOKED",
-                "member": "Trần Thị Thu Thảo",
-            },
-            {
-                "date": self.week_days[1],
-                "time": "09:00 - 10:00",
-                "status": "BOOKED",
-                "member": "Lê Anh Tuấn",
-            },
-            {
-                "date": self.week_days[2],
-                "time": "07:00 - 08:00",
-                "status": "BOOKED",
-                "member": "Nguyễn Hoàng Nam",
-            },
-            {
-                "date": self.week_days[2],
-                "time": "09:00 - 10:00",
-                "status": "BOOKED",
-                "member": "Hoàng Văn Đạt",
-            },
-            {
-                "date": self.week_days[2],
-                "time": "15:00 - 16:00",
-                "status": "OPEN",
-                "member": "",
-            },
-            {
-                "date": self.week_days[2],
-                "time": "18:00 - 19:00",
-                "status": "BOOKED",
-                "member": "Lê Quốc Thịnh",
-            },
-            {
-                "date": self.week_days[3],
-                "time": "08:00 - 09:00",
-                "status": "BOOKED",
-                "member": "Vũ Mai Phương",
-            },
-            {
-                "date": self.week_days[3],
-                "time": "16:00 - 17:00",
-                "status": "OPEN",
-                "member": "",
-            },
-            {
-                "date": self.week_days[4],
-                "time": "07:00 - 08:00",
-                "status": "OPEN",
-                "member": "",
-            },
-            {
-                "date": self.week_days[4],
-                "time": "17:30 - 18:30",
-                "status": "OPEN",
-                "member": "",
-            },
-            {
-                "date": self.week_days[5],
-                "time": "09:00 - 10:00",
-                "status": "OPEN",
-                "member": "",
-            },
-            {
-                "date": self.week_days[6],
-                "time": "15:00 - 16:00",
-                "status": "OPEN",
-                "member": "",
-            },
-        ]
+        # Load availability slots from PtPortalService
+        self.availability_slots = (
+            self.pt_portal_service.get_availability_slots()
+        )
 
         # 4. Save Button
         btn_save = QPushButton("✓ Lưu Thay Đổi Lịch Rảnh")
@@ -925,10 +760,9 @@ class PtPortalWindow(QMainWindow):
 
     def render_day_slots(self):
         d_str = self.selected_avail_date.strftime("%d/%m/%Y")
-        day_slots = [
-            s for s in self.availability_slots
-            if s["date"] == self.selected_avail_date
-        ]
+        day_slots = self.pt_portal_service.get_availability_slots(
+            self.selected_avail_date
+        )
         self.lbl_slots_count.setText(
             f"Các khung giờ ngày {d_str}: ({len(day_slots)} khung giờ)"
         )
@@ -994,48 +828,27 @@ class PtPortalWindow(QMainWindow):
             self.avail_table.setCellWidget(row, 3, action_widget)
 
     def add_avail_slot(self):
-        if self.selected_avail_date < self.today:
-            QMessageBox.warning(
-                self,
-                "Không Hợp Lệ",
-                "Không thể mở khung giờ cho ngày đã qua trong quá khứ!",
-            )
-            return
-
         start_t = self.cbo_start_time.currentText()
         end_t = self.cbo_end_time.currentText()
-
-        # Validate start < end
-        start_h = int(start_t.split(":")[0])
-        end_h = int(end_t.split(":")[0])
-        if end_h <= start_h:
-            QMessageBox.warning(
-                self,
-                "Cảnh Báo",
-                "Giờ kết thúc phải lớn hơn giờ bắt đầu (tối thiểu 60 phút)!",
+        try:
+            self.pt_portal_service.open_availability_slot(
+                slot_date=self.selected_avail_date,
+                start_time=start_t,
+                end_time=end_t,
+                today=self.today,
             )
+        except ValidationException as exc:
+            title = "Không Hợp Lệ"
+            if exc.field_name == "end_time":
+                title = "Cảnh Báo"
+            elif exc.field_name == "time":
+                title = "Khung Giờ Trùng"
+            QMessageBox.warning(self, title, exc.message)
             return
 
-        slot_str = f"{start_t} - {end_t}"
-        # Check collision
-        collision = any(
-            s["date"] == self.selected_avail_date and s["time"] == slot_str
-            for s in self.availability_slots
+        self.availability_slots = (
+            self.pt_portal_service.get_availability_slots()
         )
-        if collision:
-            QMessageBox.warning(
-                self,
-                "Khung Giờ Trùng",
-                f"Khung giờ {slot_str} đã tồn tại trong ngày này!",
-            )
-            return
-
-        self.availability_slots.append({
-            "date": self.selected_avail_date,
-            "time": slot_str,
-            "status": "OPEN",
-            "member": "",
-        })
         self.render_day_slots()
         # Suggest next slot
         idx = self.cbo_end_time.currentIndex()
@@ -1046,11 +859,25 @@ class PtPortalWindow(QMainWindow):
             )
 
     def remove_avail_slot(self, slot):
-        if slot in self.availability_slots:
-            self.availability_slots.remove(slot)
+        try:
+            removed = self.pt_portal_service.remove_availability_slot(
+                slot_date=slot["date"],
+                time_range=slot["time"],
+                today=self.today,
+            )
+        except ValidationException as exc:
+            QMessageBox.warning(self, "Không Hợp Lệ", exc.message)
+            return
+        if removed:
+            self.availability_slots = (
+                self.pt_portal_service.get_availability_slots()
+            )
             self.render_day_slots()
 
     def reload_availability_data(self):
+        self.availability_slots = (
+            self.pt_portal_service.get_availability_slots()
+        )
         self.render_day_slots()
         QMessageBox.information(
             self, "Làm Mới", "Đã cập nhật lại lịch khả dụng từ máy chủ!"
