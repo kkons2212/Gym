@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import date
-from typing import Optional, Tuple
+from typing import ClassVar, Optional, Tuple
 
 from constants import DenialReason, SubscriptionStatus
 from models.base_model import BaseModel
 
 
-@dataclass
 class MemberSubscription(BaseModel):
     """Thực thể Thẻ hội viên / Gói đăng ký của hội viên.
 
@@ -32,20 +30,196 @@ class MemberSubscription(BaseModel):
         pt_session_id: Khóa ngoại buổi tập nếu có.
     """
 
-    subscription_id: str
-    username: str
-    plan_id: str
-    qr_code: Optional[str] = None
-    start_date: Optional[date] = None
-    end_date: Optional[date] = None
-    remaining_check_in_sessions: Optional[int] = None
-    remaining_pt_sessions: Optional[int] = None
-    freeze_start_date: Optional[date] = None
-    freeze_end_date: Optional[date] = None
-    status: str = SubscriptionStatus.ACTIVE.value
-    created_at: Optional[date] = None
-    assigned_pt_id: Optional[str] = None
-    pt_session_id: Optional[str] = None
+    model_fields: ClassVar[Tuple[str, ...]] = (
+        "subscription_id",
+        "username",
+        "plan_id",
+        "qr_code",
+        "start_date",
+        "end_date",
+        "remaining_check_in_sessions",
+        "remaining_pt_sessions",
+        "freeze_start_date",
+        "freeze_end_date",
+        "status",
+        "created_at",
+        "assigned_pt_id",
+        "pt_session_id",
+    )
+
+    def __init__(
+        self,
+        subscription_id: str,
+        username: str,
+        plan_id: str,
+        qr_code: Optional[str] = None,
+        start_date: Optional[date] = None,
+        end_date: Optional[date] = None,
+        remaining_check_in_sessions: Optional[int] = None,
+        remaining_pt_sessions: Optional[int] = None,
+        freeze_start_date: Optional[date] = None,
+        freeze_end_date: Optional[date] = None,
+        status: str = SubscriptionStatus.ACTIVE.value,
+        created_at: Optional[date] = None,
+        assigned_pt_id: Optional[str] = None,
+        pt_session_id: Optional[str] = None,
+    ) -> None:
+        self.subscription_id = subscription_id
+        self.username = username
+        self.plan_id = plan_id
+        self.qr_code = qr_code
+        self.start_date = start_date
+        self.end_date = end_date
+        self.remaining_check_in_sessions = remaining_check_in_sessions
+        self.remaining_pt_sessions = remaining_pt_sessions
+        self.freeze_start_date = freeze_start_date
+        self.freeze_end_date = freeze_end_date
+        self.status = status
+        self.created_at = created_at
+        self.assigned_pt_id = assigned_pt_id
+        self.pt_session_id = pt_session_id
+
+    @property
+    def subscription_id(self) -> str:
+        return self._subscription_id
+
+    @subscription_id.setter
+    def subscription_id(self, value: str) -> None:
+        self._subscription_id = self._validate_non_empty(
+            value, "subscription_id", "Mã thẻ hội viên"
+        )
+
+    @property
+    def username(self) -> str:
+        return self._username
+
+    @username.setter
+    def username(self, value: str) -> None:
+        self._username = self._validate_non_empty(
+            value, "username", "Tên đăng nhập"
+        )
+
+    @property
+    def plan_id(self) -> str:
+        return self._plan_id
+
+    @plan_id.setter
+    def plan_id(self, value: str) -> None:
+        self._plan_id = self._validate_non_empty(
+            value, "plan_id", "Mã gói tập"
+        )
+
+    @property
+    def qr_code(self) -> Optional[str]:
+        return self._qr_code
+
+    @qr_code.setter
+    def qr_code(self, value: Optional[str]) -> None:
+        self._qr_code = self._validate_optional_non_empty(
+            value, "qr_code", "Mã QR"
+        )
+
+    @property
+    def start_date(self) -> Optional[date]:
+        return self._start_date
+
+    @start_date.setter
+    def start_date(self, value: Optional[date]) -> None:
+        self._start_date = self._validate_optional_date(
+            value, "start_date", "Ngày bắt đầu"
+        )
+
+    @property
+    def end_date(self) -> Optional[date]:
+        return self._end_date
+
+    @end_date.setter
+    def end_date(self, value: Optional[date]) -> None:
+        self._end_date = self._validate_optional_date(
+            value, "end_date", "Ngày kết thúc"
+        )
+
+    @property
+    def remaining_check_in_sessions(self) -> Optional[int]:
+        return self._remaining_check_in_sessions
+
+    @remaining_check_in_sessions.setter
+    def remaining_check_in_sessions(self, value: Optional[int]) -> None:
+        self._remaining_check_in_sessions = (
+            self._validate_optional_non_negative_int(
+                value, "remaining_check_in_sessions", "Số lượt check-in còn lại"
+            )
+        )
+
+    @property
+    def remaining_pt_sessions(self) -> Optional[int]:
+        return self._remaining_pt_sessions
+
+    @remaining_pt_sessions.setter
+    def remaining_pt_sessions(self, value: Optional[int]) -> None:
+        self._remaining_pt_sessions = self._validate_optional_non_negative_int(
+            value, "remaining_pt_sessions", "Số buổi PT còn lại"
+        )
+
+    @property
+    def freeze_start_date(self) -> Optional[date]:
+        return self._freeze_start_date
+
+    @freeze_start_date.setter
+    def freeze_start_date(self, value: Optional[date]) -> None:
+        self._freeze_start_date = self._validate_optional_date(
+            value, "freeze_start_date", "Ngày bắt đầu bảo lưu"
+        )
+
+    @property
+    def freeze_end_date(self) -> Optional[date]:
+        return self._freeze_end_date
+
+    @freeze_end_date.setter
+    def freeze_end_date(self, value: Optional[date]) -> None:
+        self._freeze_end_date = self._validate_optional_date(
+            value, "freeze_end_date", "Ngày kết thúc bảo lưu"
+        )
+
+    @property
+    def status(self) -> str:
+        return self._status
+
+    @status.setter
+    def status(self, value: str) -> None:
+        self._status = self._validate_enum_value(
+            value, SubscriptionStatus, "status", "Trạng thái thẻ"
+        )
+
+    @property
+    def created_at(self) -> Optional[date]:
+        return self._created_at
+
+    @created_at.setter
+    def created_at(self, value: Optional[date]) -> None:
+        self._created_at = self._validate_optional_date(
+            value, "created_at", "Ngày tạo"
+        )
+
+    @property
+    def assigned_pt_id(self) -> Optional[str]:
+        return self._assigned_pt_id
+
+    @assigned_pt_id.setter
+    def assigned_pt_id(self, value: Optional[str]) -> None:
+        self._assigned_pt_id = self._validate_optional_non_empty(
+            value, "assigned_pt_id", "Mã HLV phụ trách"
+        )
+
+    @property
+    def pt_session_id(self) -> Optional[str]:
+        return self._pt_session_id
+
+    @pt_session_id.setter
+    def pt_session_id(self, value: Optional[str]) -> None:
+        self._pt_session_id = self._validate_optional_non_empty(
+            value, "pt_session_id", "Mã buổi tập PT"
+        )
 
     def get_subscription_id(self) -> str:
         return self.subscription_id
