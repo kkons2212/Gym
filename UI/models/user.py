@@ -246,18 +246,88 @@ class User(BaseModel):
 
     def validate_phone(self) -> str:
         """Chuẩn hóa và kiểm tra tính hợp lệ của số điện thoại Việt Nam."""
-        phone = self.get_phone()
-        if not phone:
-            raise ValidationException("Số điện thoại không được để trống.", "phone")
-
-        clean_phone = re.sub(r"[\s\-\.]", "", phone)
-        if clean_phone.startswith("+84"):
-            clean_phone = "0" + clean_phone[3:]
-
-        if not re.match(r"^0\d{9}$", clean_phone):
-            raise ValidationException(
-                f"Số điện thoại '{phone}' không đúng định dạng chuẩn 10 chữ số tại Việt Nam.",
-                "phone",
-            )
+        clean_phone = self.normalize_and_validate_phone(
+            self.get_phone() or ""
+        )
         self.set_phone(clean_phone)
         return clean_phone
+
+    @staticmethod
+    def normalize_and_validate_phone(phone: str) -> str:
+        """Normalize +84 prefix / separators and validate 10-digit VN phone."""
+        raw_phone = phone.strip() if isinstance(phone, str) else ""
+        if not raw_phone:
+            raise ValidationException(
+                "Số điện thoại không được để trống.", "phone"
+            )
+        clean_phone = re.sub(r"[\s\-\.]", "", raw_phone)
+        if clean_phone.startswith("+84"):
+            clean_phone = "0" + clean_phone[3:]
+        if not re.match(r"^0\d{9}$", clean_phone):
+            raise ValidationException(
+                f"Số điện thoại '{raw_phone}' không hợp lệ. "
+                "Bắt buộc phải là 10 chữ số tại Việt Nam.",
+                "phone",
+            )
+        return clean_phone
+
+    @staticmethod
+    def validate_optional_email(email: Optional[str]) -> Optional[str]:
+        """Strip and validate optional email; empty returns None."""
+        clean_email = email.strip() if isinstance(email, str) else ""
+        if email is not None and not isinstance(email, str):
+            raise ValidationException(
+                "Địa chỉ email không đúng định dạng.", "email"
+            )
+        if not clean_email:
+            return None
+        if not re.match(r"^[\w\.-]+@[\w\.-]+\.\w+$", clean_email):
+            raise ValidationException(
+                f"Địa chỉ email '{clean_email}' không đúng định dạng.",
+                "email",
+            )
+        return clean_email
+
+    @staticmethod
+    def validate_full_name(
+        full_name: str, max_length: Optional[int] = None
+    ) -> str:
+        """Trim and validate a user's full name with optional max length."""
+        clean_name = full_name.strip() if isinstance(full_name, str) else ""
+        if not clean_name:
+            raise ValidationException(
+                "Họ và tên hội viên không được để trống.", "full_name"
+            )
+        if max_length is not None and len(clean_name) > max_length:
+            raise ValidationException(
+                f"Họ và tên hội viên không được vượt quá {max_length} ký tự.",
+                "full_name",
+            )
+        return clean_name
+
+    def update_profile(
+        self,
+        full_name: str,
+        phone: str,
+        email: Optional[str] = None,
+        gender: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Validate and update profile attributes atomically on this User."""
+        clean_name = self.validate_full_name(full_name, max_length=50)
+        clean_phone = self.normalize_and_validate_phone(phone)
+        clean_email = self.validate_optional_email(email)
+        if gender is not None:
+            self._validate_binary_flag(gender, "gender", "Giới tính")
+
+        self.set_full_name(clean_name)
+        self.set_phone(clean_phone)
+        self.set_email(clean_email)
+        self.set_gender(gender)
+
+        return {
+            "username": self.get_username(),
+            "full_name": clean_name,
+            "phone": clean_phone,
+            "email": clean_email,
+            "gender": gender,
+        }

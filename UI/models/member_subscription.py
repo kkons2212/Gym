@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import date
-from typing import ClassVar, Optional, Tuple
+from datetime import date, timedelta
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, Optional, Tuple
+from uuid import uuid4
 
 from constants import DenialReason, SubscriptionStatus
+from exceptions import ValidationException
 from models.base_model import BaseModel
+
+if TYPE_CHECKING:
+    from models.package_plan import PackagePlan
 
 
 class MemberSubscription(BaseModel):
@@ -354,3 +359,183 @@ class MemberSubscription(BaseModel):
                 return False, DenialReason.OUT_OF_SESSIONS.value
 
         return True, "Hợp lệ"
+
+    @classmethod
+    def create_for_plan(
+        cls,
+        username: str,
+        plan: "PackagePlan",
+        start_date: Optional[date] = None,
+        assigned_pt_id: Optional[str] = None,
+        subscription_id: Optional[str] = None,
+        qr_code: Optional[str] = None,
+        created_at: Optional[date] = None,
+    ) -> "MemberSubscription":
+        """Create a new ACTIVE subscription initialized from a PackagePlan."""
+        today_ref = created_at or date.today()
+        effective_start = start_date or today_ref
+        end_date = plan.calculate_end_date(effective_start)
+        remaining_checkins = plan.get_max_check_in_sessions()
+        remaining_pts = (
+            plan.get_total_pt_sessions() if plan.get_is_pt_included() else 0
+        )
+        sub_id = subscription_id or f"SUB{uuid4().hex[:6].upper()}"
+        qr_token = qr_code or f"GYM-QR-{username}-{uuid4().hex[:8].upper()}"
+        return cls(
+            subscription_id=sub_id,
+            username=username,
+            plan_id=plan.get_plan_id(),
+            qr_code=qr_token,
+            start_date=effective_start,
+            end_date=end_date,
+            remaining_check_in_sessions=remaining_checkins,
+            remaining_pt_sessions=remaining_pts,
+            status=SubscriptionStatus.ACTIVE.value,
+            created_at=today_ref,
+            assigned_pt_id=assigned_pt_id,
+        )
+
+    def apply_freeze(
+        self,
+        freeze_start_date: date,
+        freeze_end_date: date,
+        reason: str,
+        today: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """Validate and apply a freeze window onto this subscription."""
+        if self.status != SubscriptionStatus.ACTIVE.value:
+            raise ValidationException(
+                "Chỉ có thể bảo lưu gói tập đang hoạt động.",
+                "subscription_id",
+            )
+        if (
+            self.freeze_start_date is not None
+            and self.freeze_end_date is not None
+        ):
+            raise ValidationException(
+                "Gói tập này đã có lịch bảo lưu.", "subscription_id"
+            )
+
+        ref_today = today or date.today()
+        if freeze_start_date < ref_today:
+            raise ValidationException(
+                "Ngày bắt đầu nghỉ không được nằm trong quá khứ.",
+                "freeze_start_date",
+            )
+        if freeze_end_date <= freeze_start_date:
+            raise ValidationException(
+                "Ngày tập lại phải sau ngày bắt đầu nghỉ ít nhất 1 ngày.",
+                "freeze_end_date",
+            )
+
+        clean_reason = (reason or "").strip()
+        if len(clean_reason) < 3:
+            raise ValidationException(
+                "Vui lòng nhập lý do bảo lưu gói tập (tối thiểu 3 ký tự).",
+                "reason",
+            )
+
+        days_frozen = (freeze_end_date - freeze_start_date).days
+        new_end_date = (
+            self.end_date + timedelta(days=days_frozen)
+            if self.end_date
+            else None
+        )
+        new_status = (
+            SubscriptionStatus.FROZEN.value
+            if freeze_start_date <= ref_today
+            else SubscriptionStatus.ACTIVE.value
+        )
+
+        self.set_freeze_start_date(freeze_start_date)
+        self.set_freeze_end_date(freeze_end_date)
+        self.set_end_date(new_end_date)
+        self.set_status(new_status)
+
+        return {
+            "subscription_id": self.subscription_id,
+            "status": new_status,
+            "days_frozen": days_frozen,
+            "freeze_start_date": freeze_start_date,
+            "freeze_end_date": freeze_end_date,
+            "new_end_date": new_end_date,
+            "reason": clean_reason,
+        }
+
+    def cancel(self, reason: str) -> str:
+        """Validate cancellation reason and transition status to CANCELLED."""
+        if self.status not in (
+            SubscriptionStatus.ACTIVE.value,
+            SubscriptionStatus.FROZEN.value,
+        ):
+            raise ValidationException(
+                "Chỉ có thể hủy gói tập đang hoạt động hoặc đang bảo lưu.",
+                "subscription_id",
+            )
+
+        clean_reason = (reason or "").strip()
+        if len(clean_reason) < 10:
+            raise ValidationException(
+                "Vui lòng nhập lý do hủy gói (tối thiểu 10 ký tự).",
+                "reason",
+            )
+
+        self.set_status(SubscriptionStatus.CANCELLED.value)
+        return clean_reason
+
+    def ensure_renewable_or_upgradable(self) -> None:
+        """Verify subscription status allows renewal or upgrade."""
+        if self.status == SubscriptionStatus.FROZEN.value:
+            raise ValidationException(
+                "Thẻ đang trong thời gian bảo lưu. "
+                "Không thể gia hạn/nâng cấp lúc này.",
+                "subscription_id",
+            )
+        if self.status == SubscriptionStatus.CANCELLED.value:
+            raise ValidationException(
+                "Gói tập đã bị hủy, không đủ điều kiện gia hạn/nâng cấp. "
+                "Vui lòng chuyển sang đăng ký gói mới.",
+                "subscription_id",
+            )
+        if self.status not in (
+            SubscriptionStatus.ACTIVE.value,
+            SubscriptionStatus.EXPIRED.value,
+        ):
+            raise ValidationException(
+                "Trạng thái thẻ không hợp lệ. Vui lòng đăng ký gói mới.",
+                "subscription_id",
+            )
+
+    def apply_renew_or_upgrade(self, quote: Dict[str, Any]) -> None:
+        """Apply a computed renewal or upgrade quote onto this subscription."""
+        target_plan = quote["target_plan"]
+        self.set_plan_id(target_plan.get_plan_id())
+        self.set_start_date(quote["new_start_date"])
+        self.set_end_date(quote["new_end_date"])
+        self.set_remaining_check_in_sessions(
+            quote["remaining_check_in_sessions"]
+        )
+        self.set_remaining_pt_sessions(quote["remaining_pt_sessions"])
+        self.set_status(SubscriptionStatus.ACTIVE.value)
+
+    def classify_denial_code(self, reason: str) -> str:
+        """Classify a check-in denial into a machine-readable status code."""
+        if self.status == SubscriptionStatus.FROZEN.value:
+            return "FROZEN"
+        if (
+            reason == DenialReason.NOT_STARTED.value
+            or "chưa đến ngày hiệu lực" in reason.casefold()
+        ):
+            return "NOT_STARTED"
+        if (
+            self.status == SubscriptionStatus.EXPIRED.value
+            or reason == DenialReason.EXPIRED.value
+        ):
+            return "EXPIRED"
+        if self.status == SubscriptionStatus.CANCELLED.value:
+            return "CANCELLED"
+        if reason == DenialReason.OUT_OF_SESSIONS.value:
+            return "OUT_OF_SESSIONS"
+        if reason == DenialReason.USER_LOCKED.value:
+            return "USER_LOCKED"
+        return "DENIED"

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import ClassVar, Optional, Tuple
+from datetime import date, datetime
+from typing import Any, ClassVar, Optional, Tuple
+from uuid import uuid4
 
 from models.base_model import BaseModel
 
@@ -140,3 +141,135 @@ class Notification(BaseModel):
 
     def set_created_at(self, value: Optional[datetime]) -> None:
         self.created_at = value
+
+    @staticmethod
+    def format_date_vn(value: Any) -> str:
+        """Format date-like values to dd/mm/YYYY for notifications."""
+        if hasattr(value, "strftime"):
+            return value.strftime("%d/%m/%Y")
+        return str(value) if value else "—"
+
+    @classmethod
+    def welcome(
+        cls,
+        username: str,
+        plan_name: str,
+        qr_code: str,
+        notification_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
+    ) -> "Notification":
+        """Create the welcome notification for a newly registered member."""
+        return cls(
+            notification_id=notification_id or f"NOT{uuid4().hex[:6].upper()}",
+            username=username,
+            title="Chào mừng hội viên mới!",
+            message=(
+                "Chúc mừng bạn đã kích hoạt thành công "
+                f"gói tập '{plan_name}'. "
+                f"Mã QR thẻ tập của bạn: {qr_code}"
+            ),
+            created_at=created_at or datetime.now(),
+        )
+
+    @classmethod
+    def auto_unfrozen(
+        cls,
+        username: str,
+        freeze_end_date: Any,
+        end_date: Any,
+        notification_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
+    ) -> "Notification":
+        """Create notification when a scheduled freeze automatically reopens."""
+        freeze_end_str = cls.format_date_vn(freeze_end_date)
+        end_date_str = cls.format_date_vn(end_date)
+        return cls(
+            notification_id=notification_id or f"NOT{uuid4().hex[:6].upper()}",
+            username=username,
+            title="Gói tập đã tự động mở lại",
+            message=(
+                "Gói tập của bạn đã tự động mở lại từ ngày "
+                f"{freeze_end_str}. Hạn sử dụng mới: {end_date_str}."
+            ),
+            created_at=created_at or datetime.now(),
+        )
+
+    @classmethod
+    def freeze_scheduled(
+        cls,
+        username: str,
+        subscription_id: str,
+        freeze_start_date: date,
+        freeze_end_date: date,
+        new_end_date: Optional[date],
+        reason: str,
+        notification_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
+    ) -> "Notification":
+        """Create notification when a subscription freeze is registered."""
+        days_frozen = (freeze_end_date - freeze_start_date).days
+        start_str = cls.format_date_vn(freeze_start_date)
+        end_str = cls.format_date_vn(freeze_end_date)
+        new_end_str = cls.format_date_vn(new_end_date)
+        return cls(
+            notification_id=notification_id or f"NOT{uuid4().hex[:6].upper()}",
+            username=username,
+            title="Gói tập đã được đăng ký bảo lưu",
+            message=(
+                f"Gói tập {subscription_id} đã được đăng ký bảo lưu "
+                f"từ {start_str} đến {end_str} ({days_frozen} ngày). "
+                f"Tự động mở lại vào ngày {end_str}. "
+                f"Hạn mới: {new_end_str}. Lý do: {reason}."
+            ),
+            created_at=created_at or datetime.now(),
+        )
+
+    @classmethod
+    def cancelled(
+        cls,
+        username: str,
+        subscription_id: str,
+        reason: str,
+        notification_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
+    ) -> "Notification":
+        """Create notification when a subscription is cancelled."""
+        return cls(
+            notification_id=notification_id or f"NOT{uuid4().hex[:6].upper()}",
+            username=username,
+            title="Gói tập đã bị hủy",
+            message=f"Gói tập {subscription_id} đã bị hủy. Lý do: {reason}.",
+            created_at=created_at or datetime.now(),
+        )
+
+    @classmethod
+    def renewed_or_upgraded(
+        cls,
+        username: str,
+        mode: str,
+        plan_name: str,
+        new_end_date: Optional[date],
+        invoice_code: str,
+        notification_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
+    ) -> "Notification":
+        """Create notification when a subscription is renewed or upgraded."""
+        end_str = cls.format_date_vn(new_end_date)
+        is_renew = (mode or "").strip().upper() == "RENEW"
+        title = (
+            "Gia hạn gói tập thành công"
+            if is_renew
+            else "Nâng cấp gói tập thành công"
+        )
+        action_verb = "gia hạn" if is_renew else "nâng cấp"
+        return cls(
+            notification_id=notification_id or f"NOT{uuid4().hex[:6].upper()}",
+            username=username,
+            title=title,
+            message=(
+                f"Gói tập của bạn đã được {action_verb} sang gói "
+                f"'{plan_name}'. Hạn sử dụng mới: {end_str}. "
+                f"Mã hóa đơn: {invoice_code}."
+            ),
+            created_at=created_at or datetime.now(),
+        )
