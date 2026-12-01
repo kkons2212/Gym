@@ -20,7 +20,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.portal_mock_services import InvoiceHistoryService
+from desktop_portal.presenters.admin_pages_presenters import (
+    InvoiceHistoryPresenter,
+)
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     STATUS_DANGER,
@@ -35,13 +37,15 @@ class InvoiceHistoryPage(QWidget):
 
     def __init__(self, parent=None, invoice_service=None) -> None:
         super().__init__(parent)
-        self.invoice_service = invoice_service or InvoiceHistoryService()
+        self.presenter = InvoiceHistoryPresenter(
+            view=self, invoice_service=invoice_service
+        )
+        self.invoice_service = self.presenter.invoice_service
 
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(24, 24, 24, 24)
         main_layout.setSpacing(16)
 
-        # Header
         header = QHBoxLayout()
         title_box = QVBoxLayout()
         title_box.setSpacing(4)
@@ -62,7 +66,6 @@ class InvoiceHistoryPage(QWidget):
         header.addLayout(title_box)
         main_layout.addLayout(header)
 
-        # Filter & Search Toolbar (1:1 with InvoiceHistoryPage.xaml)
         toolbar = QHBoxLayout()
         toolbar.setSpacing(12)
 
@@ -75,7 +78,6 @@ class InvoiceHistoryPage(QWidget):
         self.txt_search.textChanged.connect(self.filter_table)
         toolbar.addWidget(self.txt_search)
 
-        # Status Segmented Filter Buttons
         self._filter_tag = "ALL"
         self._filter_buttons: Dict[str, QPushButton] = {}
         filters_box = QHBoxLayout()
@@ -107,13 +109,12 @@ class InvoiceHistoryPage(QWidget):
         btn_refresh.setFixedHeight(40)
         btn_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_refresh.clicked.connect(
-            lambda: self.render_table(self.invoice_service.list_invoices())
+            lambda: self.render_table(self.presenter.list_invoices())
         )
         toolbar.addWidget(btn_refresh)
 
         main_layout.addLayout(toolbar)
 
-        # Invoices Table
         self.table = QTableWidget()
         self.table.setColumnCount(8)
         self.table.setHorizontalHeaderLabels([
@@ -137,12 +138,12 @@ class InvoiceHistoryPage(QWidget):
         self.table.verticalHeader().setDefaultSectionSize(48)
         main_layout.addWidget(self.table)
 
-        self.render_table(self.invoice_service.list_invoices())
+        self.render_table(self.presenter.list_invoices())
 
     def _set_filter(self, tag: str) -> None:
         self._filter_tag = tag
         for btn_tag, btn in self._filter_buttons.items():
-            is_active = (btn_tag == tag)
+            is_active = btn_tag == tag
             btn.setProperty("active", is_active)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
@@ -165,8 +166,7 @@ class InvoiceHistoryPage(QWidget):
 
             self.table.setItem(row, 5, QTableWidgetItem(inv["payment_method"]))
 
-            status_text = inv.get("status", "Đã thanh toán")
-            is_paid = status_text in ("Đã thanh toán", "PAID")
+            is_paid = self.presenter.is_invoice_paid(inv)
             st_item = QTableWidgetItem(
                 "Đã thanh toán" if is_paid else "Đã hoàn tiền"
             )
@@ -208,18 +208,12 @@ class InvoiceHistoryPage(QWidget):
         reply = QMessageBox.question(
             self,
             "Xử Lý Hoàn Tiền Hóa Đơn",
-            f"Bạn có muốn lập phiếu hoàn tiền cho hóa đơn {invoice['code']}?\n"
-            f"Hội viên: {invoice['member_name']}\n"
-            f"Gói dịch vụ: {invoice['package_name']}\n"
-            f"Số tiền hoàn: {invoice['amount']:,.0f} đ\n\n"
-            "Thao tác này sẽ chuyển trạng thái hóa đơn sang 'Đã hoàn tiền' "
-            "và thu hồi quyền lợi gói tập tương ứng.",
+            self.presenter.format_refund_prompt(invoice),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
-            self.invoice_service.refund_invoice(invoice["code"])
-            invoice["status"] = "Đã hoàn tiền"
+            self.presenter.refund_invoice(invoice)
             self.filter_table()
             QMessageBox.information(
                 self,
@@ -228,7 +222,7 @@ class InvoiceHistoryPage(QWidget):
             )
 
     def filter_table(self) -> None:
-        filtered = self.invoice_service.filter_invoices(
+        filtered = self.presenter.filter_invoices(
             status_filter=self._filter_tag,
             query=self.txt_search.text(),
         )

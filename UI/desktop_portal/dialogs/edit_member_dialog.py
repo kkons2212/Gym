@@ -7,16 +7,15 @@ from typing import Any, Dict, Optional
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QComboBox,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QVBoxLayout,
-    QWidget,
 )
 
+from desktop_portal.dialogs.base_form_dialog import BaseFormDialog
+from desktop_portal.presenters.dialog_presenters import EditMemberPresenter
 from exceptions import (
     DatabaseTransactionException,
     DuplicateUserException,
@@ -25,14 +24,12 @@ from exceptions import (
 from services.member_account_service import MemberAccountService
 from styles.color_tokens import (
     INPUT_BG,
-    LAYER_BG,
-    STATUS_DANGER,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
 
 
-class EditMemberDialog(QDialog):
+class EditMemberDialog(BaseFormDialog):
     """Edit member profile details (name, phone, email, gender)."""
 
     def __init__(
@@ -41,17 +38,20 @@ class EditMemberDialog(QDialog):
         parent=None,
         account_service: Optional[MemberAccountService] = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(
+            parent,
+            title="Cập nhật thông tin hội viên",
+            fixed_width=480,
+            boxed_error=True,
+        )
+        self.presenter = EditMemberPresenter(
+            member, account_service=account_service
+        )
         self.member = member
-        self.account_service = account_service or MemberAccountService()
+        self.account_service = self.presenter.account_service
         self.result_data: Optional[Dict[str, Any]] = None
 
-        self.setWindowTitle("Cập nhật thông tin hội viên")
-        self.setFixedWidth(480)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(14)
+        layout = self._init_form_layout()
 
         title = QLabel("CẬP NHẬT THÔNG TIN HỘI VIÊN")
         title.setStyleSheet(
@@ -67,12 +67,14 @@ class EditMemberDialog(QDialog):
         )
         layout.addWidget(subtitle)
 
+        initial = self.presenter.get_initial_profile()
+
         self.txt_username = QLineEdit()
         self.txt_username.setFixedHeight(36)
         self.txt_username.setReadOnly(True)
-        self.txt_username.setText(str(member.get("code") or ""))
+        self.txt_username.setText(initial["username"])
         self.txt_username.setStyleSheet(
-            f"background-color: {LAYER_BG}; color: {TEXT_SECONDARY};"
+            f"background-color: {INPUT_BG}; color: {TEXT_SECONDARY};"
         )
         layout.addWidget(
             self._wrap_field(
@@ -83,7 +85,7 @@ class EditMemberDialog(QDialog):
         self.txt_full_name = QLineEdit()
         self.txt_full_name.setFixedHeight(36)
         self.txt_full_name.setPlaceholderText("Nhập họ và tên...")
-        self.txt_full_name.setText(str(member.get("name") or ""))
+        self.txt_full_name.setText(initial["full_name"])
         layout.addWidget(
             self._wrap_field("Họ và tên *", self.txt_full_name)
         )
@@ -94,7 +96,7 @@ class EditMemberDialog(QDialog):
         self.txt_phone = QLineEdit()
         self.txt_phone.setFixedHeight(36)
         self.txt_phone.setPlaceholderText("0901234567")
-        self.txt_phone.setText(str(member.get("phone") or ""))
+        self.txt_phone.setText(initial["phone"])
         contact_row.addWidget(
             self._wrap_field("Số điện thoại *", self.txt_phone), 1
         )
@@ -102,7 +104,7 @@ class EditMemberDialog(QDialog):
         self.txt_email = QLineEdit()
         self.txt_email.setFixedHeight(36)
         self.txt_email.setPlaceholderText("email@gymsystem.vn")
-        self.txt_email.setText(str(member.get("email") or ""))
+        self.txt_email.setText(initial["email"])
         contact_row.addWidget(
             self._wrap_field("Địa chỉ Email", self.txt_email), 1
         )
@@ -113,7 +115,7 @@ class EditMemberDialog(QDialog):
         self.cbo_gender.addItem("Nam", 1)
         self.cbo_gender.addItem("Nữ", 0)
         self.cbo_gender.addItem("Khác", 2)
-        gender = member.get("gender")
+        gender = initial["gender"]
         if gender is not None:
             idx = self.cbo_gender.findData(gender)
             if idx >= 0:
@@ -122,14 +124,6 @@ class EditMemberDialog(QDialog):
             self._wrap_field("Giới tính", self.cbo_gender)
         )
 
-        self.lbl_error = QLabel()
-        self.lbl_error.setWordWrap(True)
-        self.lbl_error.setStyleSheet(
-            f"color: {STATUS_DANGER}; background-color: #3D1212; "
-            f"border: 1px solid {STATUS_DANGER}; border-radius: 6px; "
-            f"padding: 8px 10px; font-size: 12px;"
-        )
-        self.lbl_error.hide()
         layout.addWidget(self.lbl_error)
 
         btn_row = QHBoxLayout()
@@ -153,25 +147,10 @@ class EditMemberDialog(QDialog):
         self.txt_full_name.returnPressed.connect(self.save_changes)
         self.txt_phone.returnPressed.connect(self.save_changes)
         self.txt_email.returnPressed.connect(self.save_changes)
-        self.txt_username.setStyleSheet(
-            f"background-color: {INPUT_BG}; color: {TEXT_SECONDARY};"
-        )
-
-    def _wrap_field(self, label_text: str, field: QWidget) -> QWidget:
-        container = QWidget()
-        box = QVBoxLayout(container)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(4)
-        lbl = QLabel(label_text)
-        lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
-        box.addWidget(lbl)
-        box.addWidget(field)
-        return container
 
     def save_changes(self) -> None:
-        """Validate and persist updated member profile via MemberAccountService."""
-        self.lbl_error.clear()
-        self.lbl_error.hide()
+        """Validate and persist updated member profile via presenter."""
+        self._clear_error()
 
         username = self.txt_username.text().strip()
         full_name = self.txt_full_name.text().strip()
@@ -180,7 +159,7 @@ class EditMemberDialog(QDialog):
         gender = self.cbo_gender.currentData()
 
         try:
-            self.result_data = self.account_service.update_member_profile(
+            self.result_data = self.presenter.save_changes(
                 username=username,
                 full_name=full_name,
                 phone=phone,
@@ -192,8 +171,7 @@ class EditMemberDialog(QDialog):
             DuplicateUserException,
             DatabaseTransactionException,
         ) as err:
-            self.lbl_error.setText(str(err))
-            self.lbl_error.show()
+            self._show_error(str(err))
             return
 
         QMessageBox.information(
