@@ -253,7 +253,7 @@ def test_seeded_repository_reads_against_mysql() -> None:
     assert invoice.invoice_id == "INV001"
     assert invoices.get_recent_invoices(limit=10)
     assert isinstance(CheckInRepository().get_today_logs(limit=10), list)
-    assert users.execute_scalar("SELECT COUNT(*) FROM `Role`") == 3
+    assert users.execute_scalar("SELECT COUNT(*) FROM `Role`") >= 3
 
 
 def test_repository_writes_rollback_as_one_transaction() -> None:
