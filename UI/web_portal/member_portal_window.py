@@ -37,6 +37,7 @@ from styles.color_tokens import (
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
+from web_portal.presenters.member_portal_presenter import MemberPortalPresenter
 
 
 class MemberPortalWindow(QMainWindow):
@@ -52,31 +53,22 @@ class MemberPortalWindow(QMainWindow):
         workout_history_service: Optional[WorkoutHistoryService] = None,
         pt_portal_service: Optional[PtPortalService] = None,
         pt_schedule_service: Optional[PtScheduleService] = None,
+        presenter: Optional[MemberPortalPresenter] = None,
     ):
         super().__init__(parent)
-        self.pt_portal_service = pt_portal_service or PtPortalService()
-        self.pt_schedule_service = pt_schedule_service or PtScheduleService()
-        default_member = (
-            self.pt_portal_service.search_students("")[0]
-            if current_member is None
-            else {}
+        self.presenter = presenter or MemberPortalPresenter(
+            current_member=current_member,
+            subscription_repo=subscription_repo,
+            check_in_repo=check_in_repo,
+            pt_session_repo=pt_session_repo,
+            workout_history_service=workout_history_service,
+            pt_portal_service=pt_portal_service,
+            pt_schedule_service=pt_schedule_service,
+            view=self,
         )
-        self.member = dict(current_member or default_member)
-        self.subscription_repo = subscription_repo
-        self.check_in_repo = check_in_repo
-        self.pt_session_repo = pt_session_repo
-        self.workout_history_service = (
-            workout_history_service
-            or WorkoutHistoryService(
-                check_in_repo=check_in_repo,
-                pt_session_repo=pt_session_repo,
-            )
-        )
+        self.presenter.view = self
 
-        # Determine active subscription status
-        self._has_active_sub = self._evaluate_active_subscription()
-
-        member_display_name = self.member.get("name") or self.member.get("code", "Hội Viên")
+        member_display_name = self.presenter.get_member_display_name()
         self.setWindowTitle(
             f"Cổng Hội Viên Thể Thao • Gym Member Portal "
             f"({member_display_name})"
@@ -131,64 +123,65 @@ class MemberPortalWindow(QMainWindow):
 
         main_layout.addWidget(self.tabs)
 
+    @property
+    def pt_portal_service(self) -> PtPortalService:
+        return self.presenter.pt_portal_service
+
+    @property
+    def pt_schedule_service(self) -> PtScheduleService:
+        return self.presenter.pt_schedule_service
+
+    @property
+    def subscription_repo(self) -> Optional[Any]:
+        return self.presenter.subscription_repo
+
+    @property
+    def check_in_repo(self) -> Optional[Any]:
+        return self.presenter.check_in_repo
+
+    @property
+    def pt_session_repo(self) -> Optional[Any]:
+        return self.presenter.pt_session_repo
+
+    @property
+    def workout_history_service(self) -> WorkoutHistoryService:
+        return self.presenter.workout_history_service
+
+    @property
+    def member(self) -> Dict[str, Any]:
+        return self.presenter.member
+
+    @member.setter
+    def member(self, value: Dict[str, Any]) -> None:
+        self.presenter.member = value
+
+    @property
+    def _has_active_sub(self) -> bool:
+        return self.presenter._has_active_sub
+
+    @_has_active_sub.setter
+    def _has_active_sub(self, value: bool) -> None:
+        self.presenter._has_active_sub = value
+
+    @property
+    def workout_events(self) -> List[Dict[str, str]]:
+        return self.presenter.workout_events
+
+    @workout_events.setter
+    def workout_events(self, value: List[Dict[str, str]]) -> None:
+        self.presenter.workout_events = value
+
     def has_active_subscription(self) -> bool:
         """Public helper to query subscription active state."""
-        return self._has_active_sub
+        return self.presenter.has_active_subscription()
 
     def _is_frozen_subscription(self) -> bool:
         """Return True when the member's subscription is frozen."""
-        if not self.member:
-            return False
-        return (
-            self.member.get("subscription_status") == "FROZEN"
-            or self.member.get("status") == "Đang bảo lưu"
-        )
+        return self.presenter.is_frozen_subscription()
 
     def _evaluate_active_subscription(self) -> bool:
         """Evaluate whether current member has an active subscription."""
-        if not self.member:
-            return False
-
-        if self.member.get("subscription_status") in (
-            "FROZEN",
-            "EXPIRED",
-            "CANCELLED",
-        ):
-            return False
-
-        if "has_active_subscription" in self.member:
-            return bool(self.member["has_active_subscription"])
-
-        # Check explicit qr_code
-        if self.member.get("qr_code"):
-            return True
-
-        # Check package name
-        pkg = self.member.get("package_name")
-        if pkg and pkg not in ("Chưa có gói tập", "Không có", "None", "", None):
-            return True
-
-        # Fallback query to subscription_repo if available
-        username = self.member.get("username") or self.member.get("code")
-        if username:
-            repo = self.subscription_repo
-            if repo is None:
-                try:
-                    from repositories.subscription_repository import SubscriptionRepository
-                    repo = SubscriptionRepository()
-                except Exception:
-                    repo = None
-            if repo and hasattr(repo, "find_active_by_username"):
-                try:
-                    sub = repo.find_active_by_username(username)
-                    if sub:
-                        if not self.member.get("qr_code") and getattr(sub, "qr_code", None):
-                            self.member["qr_code"] = sub.qr_code
-                        return True
-                except Exception:
-                    pass
-
-        return False
+        return self.presenter.evaluate_active_subscription()
 
     def create_dashboard_tab(self):
         tab = QWidget()
@@ -196,7 +189,10 @@ class MemberPortalWindow(QMainWindow):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(20)
 
-        has_sub = self.has_active_subscription()
+        dashboard = self.presenter.get_dashboard_data()
+        has_sub = dashboard["has_active_subscription"]
+        is_frozen = dashboard["is_frozen"]
+        code_val = dashboard["code"]
 
         # Left: Digital Membership Card with QR or Empty-state card
         card_frame = QFrame()
@@ -227,9 +223,8 @@ class MemberPortalWindow(QMainWindow):
             )
 
             # Live QR code from member['qr_code'] in QRWidget
-            qr_data = self.member.get("qr_code") or self.member.get("code", "")
             self.qr_code = QRWidget(
-                data=qr_data,
+                data=dashboard["qr_data"],
                 size=160,
                 caption="Đưa mã này trước máy quét để check-in",
             )
@@ -237,14 +232,14 @@ class MemberPortalWindow(QMainWindow):
                 self.qr_code, alignment=Qt.AlignmentFlag.AlignCenter
             )
 
-            lbl_code = QLabel(f"MÃ SỐ: {self.member.get('code') or self.member.get('username', '—')}")
+            lbl_code = QLabel(f"MÃ SỐ: {code_val}")
             lbl_code.setStyleSheet(
                 f"color: {TEXT_PRIMARY}; font-size: 16px; font-weight: bold;"
             )
             lbl_code.setAlignment(Qt.AlignmentFlag.AlignCenter)
             c_layout.addWidget(lbl_code)
 
-            badge_status = QLabel(f"  {str(self.member.get('status', 'ACTIVE')).upper()}  ")
+            badge_status = QLabel(f"  {dashboard['status_badge']}  ")
             badge_status.setStyleSheet(
                 "color: #4ADE80; background-color: #064E3B; border-radius: 4px; "
                 "font-size: 11px; font-weight: bold; padding: 4px;"
@@ -252,7 +247,7 @@ class MemberPortalWindow(QMainWindow):
             badge_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
             c_layout.addWidget(badge_status)
 
-        elif self._is_frozen_subscription():
+        elif is_frozen:
             card_frame.setStyleSheet("""
                 QFrame#cardFrame {
                     background: qlineargradient(
@@ -283,27 +278,7 @@ class MemberPortalWindow(QMainWindow):
             lbl_frozen_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
             c_layout.addWidget(lbl_frozen_title)
 
-            pkg_name = self.member.get("package_name") or "Gói tập hiện tại"
-            f_start = self.member.get("freeze_start_date") or ""
-            f_end = self.member.get("freeze_end_date") or ""
-            if f_start and f_end:
-                frozen_desc = (
-                    f"{pkg_name}\n"
-                    f"Thời gian bảo lưu: {f_start} → {f_end}\n"
-                    f"Gói tập sẽ tự động mở lại vào ngày {f_end}."
-                )
-            elif f_end:
-                frozen_desc = (
-                    f"{pkg_name}\n"
-                    f"Gói tập sẽ tự động mở lại vào ngày {f_end}."
-                )
-            else:
-                frozen_desc = (
-                    f"{pkg_name}\n"
-                    "Gói tập đang được tạm ngưng theo lịch bảo lưu."
-                )
-
-            lbl_frozen_text = QLabel(frozen_desc)
+            lbl_frozen_text = QLabel(dashboard["frozen_description"])
             lbl_frozen_text.setObjectName("frozen_state_text")
             lbl_frozen_text.setStyleSheet(
                 f"color: {TEXT_SECONDARY}; font-size: 12px; line-height: 1.4;"
@@ -320,10 +295,6 @@ class MemberPortalWindow(QMainWindow):
             self.qr_code.hide()
             c_layout.addWidget(self.qr_code)
 
-            code_val = (
-                self.member.get("code")
-                or self.member.get("username", "—")
-            )
             lbl_code = QLabel(f"MÃ SỐ: {code_val}")
             lbl_code.setStyleSheet(
                 f"color: {TEXT_SECONDARY}; font-size: 13px; "
@@ -388,7 +359,7 @@ class MemberPortalWindow(QMainWindow):
             self.qr_code.hide()
             c_layout.addWidget(self.qr_code)
 
-            lbl_code = QLabel(f"MÃ SỐ: {self.member.get('code') or self.member.get('username', '—')}")
+            lbl_code = QLabel(f"MÃ SỐ: {code_val}")
             lbl_code.setStyleSheet(
                 f"color: {TEXT_SECONDARY}; font-size: 13px; font-weight: bold; margin-top: 8px;"
             )
@@ -418,29 +389,7 @@ class MemberPortalWindow(QMainWindow):
         )
         r_layout.addWidget(lbl_info_title)
 
-        pkg_name = self.member.get("package_name") or ("VIP Platinum 12 Tháng" if has_sub else "Chưa có gói tập nào")
-        start_date = str(self.member.get("start_date") or ("2026-01-15" if has_sub else "—"))
-        expiry_date = str(self.member.get("expiry_date") or ("2027-01-15" if has_sub else "—"))
-        sessions_left = self.member.get("sessions_left", 2 if has_sub else 0)
-        pt_assigned = self.member.get("pt_assigned") or ("Nguyễn Văn Hưng" if has_sub else "Chưa phân công")
-
-        info_list = [
-            ("Gói tập hiện tại:", pkg_name),
-            ("Ngày bắt đầu:", start_date),
-            ("Ngày hết hạn:", expiry_date),
-            (
-                "Số buổi kèm PT còn lại:",
-                f"{sessions_left} buổi",
-            ),
-            (
-                "Huấn luyện viên phụ trách:",
-                pt_assigned,
-            ),
-            ("Số điện thoại:", self.member.get("phone", "—")),
-            ("Email:", self.member.get("email", "—")),
-        ]
-
-        for k, v in info_list:
+        for k, v in dashboard["info_rows"]:
             row = QHBoxLayout()
             row.addWidget(QLabel(k))
             row.addStretch()
@@ -482,7 +431,8 @@ class MemberPortalWindow(QMainWindow):
         f_layout.setContentsMargins(20, 20, 20, 20)
         f_layout.setSpacing(12)
 
-        has_sub = self.has_active_subscription()
+        booking_data = self.presenter.get_pt_booking_data()
+        has_sub = booking_data["has_active_subscription"]
         if not has_sub:
             warning_frame = QFrame()
             warning_frame.setStyleSheet(
@@ -501,7 +451,7 @@ class MemberPortalWindow(QMainWindow):
 
         f_layout.addWidget(QLabel("1. Chọn Huấn Luyện Viên:"))
         self.cbo_booking_pt = QComboBox()
-        for pt in self.pt_schedule_service.list_trainers():
+        for pt in booking_data["trainers"]:
             self.cbo_booking_pt.addItem(pt["name"], pt)
         f_layout.addWidget(self.cbo_booking_pt)
 
@@ -513,12 +463,7 @@ class MemberPortalWindow(QMainWindow):
 
         f_layout.addWidget(QLabel("3. Chọn Khung Giờ Ca Rảnh:"))
         self.cbo_booking_slot = QComboBox()
-        self.cbo_booking_slot.addItems([
-            "07:00 - 08:00 (Sáng sớm)",
-            "09:00 - 10:00 (Sáng)",
-            "15:00 - 16:00 (Chiều)",
-            "18:00 - 19:00 (Giờ vàng)",
-        ])
+        self.cbo_booking_slot.addItems(booking_data["slots"])
         f_layout.addWidget(self.cbo_booking_slot)
 
         f_layout.addStretch()
@@ -532,12 +477,7 @@ class MemberPortalWindow(QMainWindow):
 
         if not has_sub:
             self.btn_confirm.setEnabled(False)
-            if self._is_frozen_subscription():
-                self.btn_confirm.setText(
-                    "Gói tập đang bảo lưu — chưa thể đặt lịch"
-                )
-            else:
-                self.btn_confirm.setText("Chưa có gói tập để đặt lịch")
+            self.btn_confirm.setText(booking_data["disabled_button_text"])
             self.cbo_booking_pt.setEnabled(False)
             self.dt_booking.setEnabled(False)
             self.cbo_booking_slot.setEnabled(False)
@@ -546,22 +486,23 @@ class MemberPortalWindow(QMainWindow):
         return tab
 
     def confirm_booking(self):
-        if not self.has_active_subscription():
+        result = self.presenter.prepare_booking_confirmation(
+            pt_text=self.cbo_booking_pt.currentText(),
+            date_str=self.dt_booking.date().toString("dd/MM/yyyy"),
+            slot_text=self.cbo_booking_slot.currentText(),
+        )
+        if not result["allowed"]:
             QMessageBox.warning(
                 self,
-                "Không Thể Đặt Lịch",
-                "Bạn chưa có gói tập nào đang hoạt động. Vui lòng đăng ký gói tập tại quầy lễ tân!",
+                result["title"],
+                result["message"],
             )
             return
 
-        pt_name = self.cbo_booking_pt.currentText().split("(")[0].strip()
-        date_str = self.dt_booking.date().toString("dd/MM/yyyy")
-        slot_str = self.cbo_booking_slot.currentText().split("(")[0].strip()
         QMessageBox.information(
             self,
-            "Đặt Lịch Thành Công",
-            f"Đã gửi lịch hẹn tới HLV {pt_name} vào ngày {date_str} "
-            f"lúc {slot_str}!",
+            result["title"],
+            result["message"],
         )
 
     def create_inbody_tab(self):
@@ -583,22 +524,9 @@ class MemberPortalWindow(QMainWindow):
         )
         c_layout.addWidget(c_title)
 
-        weight = self.member.get("weight", 70.0)
-        height = self.member.get("height", 175)
-        body_fat = self.member.get("body_fat", 18.0)
-        muscle_mass = self.member.get("muscle_mass", 32.0)
-        bmi = self.member.get("bmi", 22.9)
+        inbody = self.presenter.get_inbody_metrics()
 
-        stats = [
-            ("Cân nặng hiện tại:", f"{weight} kg"),
-            ("Chiều cao:", f"{height} cm"),
-            ("Tỷ lệ mỡ cơ thể (Body Fat):", f"{body_fat} %"),
-            ("Khối lượng cơ (Muscle):", f"{muscle_mass} kg"),
-            ("Chỉ số BMI:", f"{bmi} (Bình thường)"),
-            ("Tỷ lệ chuyển hóa cơ bản (BMR):", "1,640 kcal/ngày"),
-        ]
-
-        for k, v in stats:
+        for k, v in inbody["stats"]:
             r = QHBoxLayout()
             r.addWidget(QLabel(k))
             r.addStretch()
@@ -612,14 +540,11 @@ class MemberPortalWindow(QMainWindow):
 
         # Matplotlib Chart
         chart = ChartWidget(width=6, height=4)
-        labels = ["Cân Nặng", "Khối Lượng Cơ", "Tỷ Lệ Mỡ"]
-        curr = [
-            float(weight or 70.0),
-            float(muscle_mass or 32.0),
-            float(body_fat or 18.0),
-        ]
-        targ = [70.0, 38.0, 14.0]
-        chart.plot_inbody_radar(labels, curr, targ)
+        chart.plot_inbody_radar(
+            inbody["chart_labels"],
+            inbody["chart_current"],
+            inbody["chart_target"],
+        )
         layout.addWidget(chart, 6)
 
         return tab
@@ -731,7 +656,7 @@ class MemberPortalWindow(QMainWindow):
 
         # Events data (Checkin & PT sessions for current member)
         pt_name = self.member.get("pt_assigned", "Nguyễn Văn Hưng")
-        self.workout_events = self._load_workout_events(pt_name)
+        self._load_workout_events(pt_name)
 
         self.btn_filter_all.clicked.connect(
             lambda: self.apply_history_filter("ALL")
@@ -747,14 +672,16 @@ class MemberPortalWindow(QMainWindow):
         return tab
 
     def _load_workout_events(self, pt_name: str) -> list:
-        """Load live check-in logs and PT sessions via WorkoutHistoryService."""
-        username = self.member.get("username") or self.member.get("code")
-        return self.workout_history_service.get_workout_events(
-            username=username,
-            default_pt_name=pt_name,
-        )
+        """Load live check-in logs and PT sessions via presenter."""
+        return self.presenter.load_workout_events(pt_name)
 
     def apply_history_filter(self, filter_type: str) -> None:
+        filtered = self.presenter.filter_workout_events(filter_type)
+        self._render_history_events(filtered, filter_type)
+
+    def _render_history_events(
+        self, filtered: List[Dict[str, str]], filter_type: str
+    ) -> None:
         active_style = (
             "background-color: #38BDF8; color: #0F172A; font-weight: bold; "
             "border-radius: 6px; padding: 6px 14px; border: none;"
@@ -772,10 +699,6 @@ class MemberPortalWindow(QMainWindow):
         )
         self.btn_filter_pt.setStyleSheet(
             active_style if filter_type == "PT" else inactive_style
-        )
-
-        filtered = self.workout_history_service.filter_events(
-            self.workout_events, filter_type
         )
 
         if not filtered:

@@ -8,6 +8,7 @@ Trainer (PT) Portal Window: Cổng dịch vụ huấn luyện viên cá nhân.
 - InBody Measurement Entry Modal (InBodyEntryModal.razor)
 """
 
+from typing import Any, Callable, Dict, List, Optional
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
@@ -31,17 +32,26 @@ from PyQt6.QtWidgets import (
 )
 
 from exceptions import ValidationException
+from models.pt import PT
 from services.portal_mock_services import PtPortalService
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
+from web_portal.presenters.pt_portal_presenter import PtPortalPresenter
 
 
 class InBodyEntryDialog(QDialog):
-    def __init__(self, student_name: str, parent=None):
+    def __init__(
+        self,
+        student_name: str,
+        parent=None,
+        on_save: Optional[Callable[[str, float, float, float], Dict[str, Any]]] = None,
+    ):
         super().__init__(parent)
+        self.student_name = student_name
+        self._on_save = on_save
         self.setWindowTitle(
             f"Nhập Chỉ Số InBody • Học Viên: {student_name}"
         )
@@ -96,31 +106,56 @@ class InBodyEntryDialog(QDialog):
         layout.addLayout(btn_row)
 
     def save_data(self):
-        QMessageBox.information(
-            self,
-            "Thành Công",
-            "Đã cập nhật chỉ số InBody mới cho học viên!",
-        )
+        weight = self.spn_weight.value()
+        body_fat = self.spn_fat.value()
+        muscle = self.spn_muscle.value()
+
+        try:
+            if self._on_save is not None:
+                res = self._on_save(self.student_name, weight, body_fat, muscle)
+                title = res.get("title", "Thành Công")
+                message = res.get(
+                    "message", "Đã cập nhật chỉ số InBody mới cho học viên!"
+                )
+            else:
+                PT.validate_inbody_metrics(
+                    weight_kg=weight,
+                    body_fat_pct=body_fat,
+                    skeletal_muscle_kg=muscle,
+                )
+                title = "Thành Công"
+                message = "Đã cập nhật chỉ số InBody mới cho học viên!"
+        except ValidationException as exc:
+            QMessageBox.warning(self, "Không Hợp Lệ", exc.message)
+            return
+
+        QMessageBox.information(self, title, message)
         self.accept()
 
 
 class PtPortalWindow(QMainWindow):
     switch_portal_requested = pyqtSignal()
 
-    def __init__(self, current_pt=None, parent=None, pt_portal_service=None):
+    def __init__(
+        self,
+        current_pt=None,
+        parent=None,
+        pt_portal_service: Optional[PtPortalService] = None,
+        presenter: Optional[PtPortalPresenter] = None,
+    ):
         super().__init__(parent)
-        self.pt_portal_service = pt_portal_service or PtPortalService()
-        self.pt = current_pt or self.pt_portal_service.get_default_pt()
+        self.presenter = presenter or PtPortalPresenter(
+            current_pt=current_pt,
+            pt_portal_service=pt_portal_service,
+            view=self,
+        )
+        self.presenter.view = self
+
         self.setWindowTitle(
             f"Cổng Huấn Luyện Viên (PT) • Gym Trainer Portal "
             f"({self.pt['name']})"
         )
         self.resize(1180, 780)
-
-        # Calculate standard week days (Monday to Sunday)
-        self.week_days = self.pt_portal_service.get_week_days()
-        self.monday = self.week_days[0]
-        self.today = self.pt_portal_service.pt_portal_repo.get_today()
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -157,9 +192,6 @@ class PtPortalWindow(QMainWindow):
         nav.addWidget(btn_logout)
         main_layout.addLayout(nav)
 
-        # Load schedule data from PtPortalService
-        self.schedule_sessions = self.pt_portal_service.get_schedule_sessions()
-
         # 2. Main Tabs
         self.tabs = QTabWidget()
         self.tabs.addTab(
@@ -176,6 +208,62 @@ class PtPortalWindow(QMainWindow):
         )
 
         main_layout.addWidget(self.tabs)
+
+    @property
+    def pt_portal_service(self) -> PtPortalService:
+        return self.presenter.pt_portal_service
+
+    @property
+    def pt(self) -> Dict[str, Any]:
+        return self.presenter.pt
+
+    @pt.setter
+    def pt(self, value: Dict[str, Any]) -> None:
+        self.presenter.pt = value
+
+    @property
+    def week_days(self):
+        return self.presenter.week_days
+
+    @property
+    def monday(self):
+        return self.presenter.monday
+
+    @property
+    def today(self):
+        return self.presenter.today
+
+    @property
+    def schedule_sessions(self) -> List[Dict[str, Any]]:
+        return self.presenter.schedule_sessions
+
+    @schedule_sessions.setter
+    def schedule_sessions(self, value: List[Dict[str, Any]]) -> None:
+        self.presenter.schedule_sessions = value
+
+    @property
+    def selected_schedule_date(self):
+        return self.presenter.selected_schedule_date
+
+    @selected_schedule_date.setter
+    def selected_schedule_date(self, value) -> None:
+        self.presenter.selected_schedule_date = value
+
+    @property
+    def availability_slots(self) -> List[Dict[str, Any]]:
+        return self.presenter.availability_slots
+
+    @availability_slots.setter
+    def availability_slots(self, value: List[Dict[str, Any]]) -> None:
+        self.presenter.availability_slots = value
+
+    @property
+    def selected_avail_date(self):
+        return self.presenter.selected_avail_date
+
+    @selected_avail_date.setter
+    def selected_avail_date(self, value) -> None:
+        self.presenter.selected_avail_date = value
 
     # =========================================================================
     # TAB 1: LỊCH DẠY & BUỔI HẸN (PtWeeklySchedule.razor)
@@ -219,11 +307,6 @@ class PtPortalWindow(QMainWindow):
         self.schedule_day_buttons_layout = QHBoxLayout()
         self.schedule_day_buttons_layout.setSpacing(8)
         self.schedule_day_buttons = []
-        self.selected_schedule_date = self.today
-
-        day_names = [
-            "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ Nhật"
-        ]
 
         # Button for "Tất Cả Tuần"
         self.btn_sched_all = QPushButton("Tất Cả\nTuần Này")
@@ -240,7 +323,9 @@ class PtPortalWindow(QMainWindow):
             btn_d.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_d.setFixedHeight(50)
             btn_d.setFixedWidth(96)
-            btn_d.setText(f"{day_names[idx]}\n{d.strftime('%d/%m')}")
+            btn_d.setText(
+                f"{self.presenter.DAY_NAMES[idx]}\n{d.strftime('%d/%m')}"
+            )
             btn_d.clicked.connect(
                 lambda ch, date_val=d: self.select_schedule_date(date_val)
             )
@@ -280,10 +365,31 @@ class PtPortalWindow(QMainWindow):
         self.select_schedule_date(self.today)
         return tab
 
-    def select_schedule_date(self, date_val):
-        self.selected_schedule_date = date_val
+    def _update_day_button_styles(self, buttons, selected_date) -> None:
+        for idx, d in enumerate(self.week_days):
+            btn = buttons[idx]
+            if d == selected_date:
+                btn.setStyleSheet(
+                    "background-color: #0284C7; color: #FFFFFF; "
+                    "font-weight: bold; border-radius: 8px; border: none; "
+                    "padding: 4px; font-size: 12px;"
+                )
+            elif d < self.today:
+                btn.setStyleSheet(
+                    "background-color: #0F172A; color: #64748B; "
+                    "border-radius: 8px; border: 1px solid #1E293B; "
+                    "padding: 4px; font-size: 12px;"
+                )
+            else:
+                btn.setStyleSheet(
+                    "background-color: #1E293B; color: #F8FAFC; "
+                    "border-radius: 8px; border: 1px solid #334155; "
+                    "padding: 4px; font-size: 12px;"
+                )
 
-        # Update button styles
+    def select_schedule_date(self, date_val):
+        slots = self.presenter.select_schedule_date(date_val)
+
         if date_val is None:
             self.btn_sched_all.setStyleSheet(
                 "background-color: #0284C7; color: #FFFFFF; "
@@ -297,35 +403,12 @@ class PtPortalWindow(QMainWindow):
                 "padding: 4px; font-size: 12px;"
             )
 
-        for idx, d in enumerate(self.week_days):
-            btn = self.schedule_day_buttons[idx]
-            if d == date_val:
-                btn.setStyleSheet(
-                    "background-color: #0284C7; color: #FFFFFF; "
-                    "font-weight: bold; border-radius: 8px; border: none; "
-                    "padding: 4px; font-size: 12px;"
-                )
-            elif d < self.today:
-                # Past days: grayed out
-                btn.setStyleSheet(
-                    "background-color: #0F172A; color: #64748B; "
-                    "border-radius: 8px; border: 1px solid #1E293B; "
-                    "padding: 4px; font-size: 12px;"
-                )
-            else:
-                # Upcoming days: standard dark
-                btn.setStyleSheet(
-                    "background-color: #1E293B; color: #F8FAFC; "
-                    "border-radius: 8px; border: 1px solid #334155; "
-                    "padding: 4px; font-size: 12px;"
-                )
+        self._update_day_button_styles(self.schedule_day_buttons, date_val)
+        self.render_schedule_table(slots)
 
-        self.render_schedule_table()
-
-    def render_schedule_table(self):
-        slots = self.pt_portal_service.get_schedule_sessions(
-            self.selected_schedule_date
-        )
+    def render_schedule_table(self, slots=None):
+        if slots is None:
+            slots = self.presenter.get_schedule_sessions_for_selected_date()
 
         self.schedule_table.setRowCount(len(slots))
         for row, s in enumerate(slots):
@@ -411,24 +494,22 @@ class PtPortalWindow(QMainWindow):
             self.schedule_table.setCellWidget(row, 5, action_widget)
 
     def complete_session(self, slot_item):
-        self.pt_portal_service.complete_session(
-            slot_date=slot_item["date"],
-            time_range=slot_item["time"],
-            member_name=slot_item["member"],
-        )
-        slot_item["status"] = "Đã hoàn thành"
-        self.schedule_sessions = self.pt_portal_service.get_schedule_sessions()
+        try:
+            result = self.presenter.complete_session(slot_item)
+        except ValidationException as exc:
+            QMessageBox.warning(self, "Không Hợp Lệ", exc.message)
+            return
+
         self.render_schedule_table()
         QMessageBox.information(
             self,
-            "Xác Nhận",
-            f"Đã ghi nhận hoàn tất buổi dạy cho học viên "
-            f"{slot_item['member']}!",
+            result["title"],
+            result["message"],
         )
 
     def reload_schedule_tab(self):
-        self.schedule_sessions = self.pt_portal_service.get_schedule_sessions()
-        self.render_schedule_table()
+        slots = self.presenter.reload_schedule()
+        self.render_schedule_table(slots)
         QMessageBox.information(
             self, "Làm Mới", "Đã đồng bộ lại lịch dạy từ hệ thống!"
         )
@@ -487,11 +568,25 @@ class PtPortalWindow(QMainWindow):
         self.students_table.setAlternatingRowColors(True)
 
         layout.addWidget(self.students_table)
-        self.render_students(self.pt_portal_service.search_students(""))
+        self.render_students(self.presenter.filter_students(""))
         return tab
 
     def filter_students(self, keyword: str):
-        self.render_students(self.pt_portal_service.search_students(keyword))
+        self.render_students(self.presenter.filter_students(keyword))
+
+    def _handle_save_inbody(
+        self,
+        student_name: str,
+        weight_kg: float,
+        body_fat_pct: float,
+        skeletal_muscle_kg: float,
+    ) -> Dict[str, Any]:
+        return self.presenter.save_inbody_metrics(
+            student_name=student_name,
+            weight_kg=weight_kg,
+            body_fat_pct=body_fat_pct,
+            skeletal_muscle_kg=skeletal_muscle_kg,
+        )
 
     def render_students(self, members):
         self.students_table.setRowCount(len(members))
@@ -541,7 +636,9 @@ class PtPortalWindow(QMainWindow):
             btn_inbody.setProperty("actionVariant", "primary")
             btn_inbody.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_inbody.clicked.connect(
-                lambda ch, s=m["name"]: InBodyEntryDialog(s, self).exec()
+                lambda ch, s=m["name"]: InBodyEntryDialog(
+                    s, self, on_save=self._handle_save_inbody
+                ).exec()
             )
             a_layout.addWidget(btn_inbody)
             self.students_table.setCellWidget(row, 4, action_widget)
@@ -588,18 +685,15 @@ class PtPortalWindow(QMainWindow):
         self.day_buttons_layout = QHBoxLayout()
         self.day_buttons_layout.setSpacing(8)
         self.day_buttons = []
-        self.selected_avail_date = self.today
-
-        day_names = [
-            "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ Nhật"
-        ]
 
         for idx, d in enumerate(self.week_days):
             btn_d = QPushButton()
             btn_d.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_d.setFixedHeight(50)
             btn_d.setFixedWidth(96)
-            btn_d.setText(f"{day_names[idx]}\n{d.strftime('%d/%m')}")
+            btn_d.setText(
+                f"{self.presenter.DAY_NAMES[idx]}\n{d.strftime('%d/%m')}"
+            )
             btn_d.clicked.connect(
                 lambda ch, date_val=d: self.select_avail_date(date_val)
             )
@@ -706,11 +800,6 @@ class PtPortalWindow(QMainWindow):
         self.avail_table.setAlternatingRowColors(True)
         layout.addWidget(self.avail_table)
 
-        # Load availability slots from PtPortalService
-        self.availability_slots = (
-            self.pt_portal_service.get_availability_slots()
-        )
-
         # 4. Save Button
         btn_save = QPushButton("✓ Lưu Thay Đổi Lịch Rảnh")
         btn_save.setFixedHeight(42)
@@ -723,46 +812,20 @@ class PtPortalWindow(QMainWindow):
         return tab
 
     def select_avail_date(self, date_val):
-        self.selected_avail_date = date_val
-        is_past = date_val < self.today
+        state = self.presenter.select_avail_date(date_val)
 
         # Update warning banner & button state
-        self.lbl_past_warning.setVisible(is_past)
-        self.btn_add_slot.setEnabled(not is_past)
+        self.lbl_past_warning.setVisible(state["is_past"])
+        self.btn_add_slot.setEnabled(not state["is_past"])
 
-        for idx, d in enumerate(self.week_days):
-            btn = self.day_buttons[idx]
-            if d == date_val:
-                # Sáng hôm được chọn (active)
-                btn.setStyleSheet(
-                    "background-color: #0284C7; color: #FFFFFF; "
-                    "font-weight: bold; border-radius: 8px; border: none; "
-                    "padding: 4px; font-size: 12px;"
-                )
-            elif d < self.today:
-                # Ngày đã qua: màu xám
-                btn.setStyleSheet(
-                    "background-color: #0F172A; color: #64748B; "
-                    "border-radius: 8px; border: 1px solid #1E293B; "
-                    "padding: 4px; font-size: 12px;"
-                )
-            else:
-                # Ngày sắp tới (bình thường)
-                btn.setStyleSheet(
-                    "background-color: #1E293B; color: #F8FAFC; "
-                    "border-radius: 8px; border: 1px solid #334155; "
-                    "padding: 4px; font-size: 12px;"
-                )
+        self._update_day_button_styles(self.day_buttons, date_val)
+        self.lbl_time_target.setText(f"Thiết lập khung giờ: {state['date_str']}")
+        self.render_day_slots(state["slots"])
 
-        d_str = date_val.strftime("%d/%m/%Y")
-        self.lbl_time_target.setText(f"Thiết lập khung giờ: {d_str}")
-        self.render_day_slots()
-
-    def render_day_slots(self):
+    def render_day_slots(self, day_slots=None):
         d_str = self.selected_avail_date.strftime("%d/%m/%Y")
-        day_slots = self.pt_portal_service.get_availability_slots(
-            self.selected_avail_date
-        )
+        if day_slots is None:
+            day_slots = self.presenter.get_availability_slots_for_selected_date()
         self.lbl_slots_count.setText(
             f"Các khung giờ ngày {d_str}: ({len(day_slots)} khung giờ)"
         )
@@ -831,24 +894,19 @@ class PtPortalWindow(QMainWindow):
         start_t = self.cbo_start_time.currentText()
         end_t = self.cbo_end_time.currentText()
         try:
-            self.pt_portal_service.open_availability_slot(
-                slot_date=self.selected_avail_date,
+            self.presenter.add_availability_slot(
                 start_time=start_t,
                 end_time=end_t,
-                today=self.today,
             )
         except ValidationException as exc:
             title = "Không Hợp Lệ"
             if exc.field_name == "end_time":
                 title = "Cảnh Báo"
-            elif exc.field_name == "time":
+            elif exc.field_name in ("time", "slot"):
                 title = "Khung Giờ Trùng"
             QMessageBox.warning(self, title, exc.message)
             return
 
-        self.availability_slots = (
-            self.pt_portal_service.get_availability_slots()
-        )
         self.render_day_slots()
         # Suggest next slot
         idx = self.cbo_end_time.currentIndex()
@@ -860,36 +918,26 @@ class PtPortalWindow(QMainWindow):
 
     def remove_avail_slot(self, slot):
         try:
-            removed = self.pt_portal_service.remove_availability_slot(
-                slot_date=slot["date"],
-                time_range=slot["time"],
-                today=self.today,
-            )
+            removed = self.presenter.remove_availability_slot(slot)
         except ValidationException as exc:
             QMessageBox.warning(self, "Không Hợp Lệ", exc.message)
             return
         if removed:
-            self.availability_slots = (
-                self.pt_portal_service.get_availability_slots()
-            )
             self.render_day_slots()
 
     def reload_availability_data(self):
-        self.availability_slots = (
-            self.pt_portal_service.get_availability_slots()
-        )
-        self.render_day_slots()
+        day_slots = self.presenter.reload_availability()
+        self.render_day_slots(day_slots)
         QMessageBox.information(
             self, "Làm Mới", "Đã cập nhật lại lịch khả dụng từ máy chủ!"
         )
 
     def save_availability_changes(self):
-        d_str = self.selected_avail_date.strftime("%d/%m/%Y")
+        result = self.presenter.save_availability_changes()
         QMessageBox.information(
             self,
-            "Lưu Thành Công",
-            f"Đã lưu thành công cấu hình ca rảnh ngày {d_str} "
-            "lên hệ thống đặt lịch hội viên!",
+            result["title"],
+            result["message"],
         )
 
     # =========================================================================
@@ -900,6 +948,8 @@ class PtPortalWindow(QMainWindow):
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(16)
+
+        profile = self.presenter.get_profile_summary()
 
         # 1. Summary Card
         summary_card = QFrame()
@@ -923,7 +973,7 @@ class PtPortalWindow(QMainWindow):
 
         name_box = QVBoxLayout()
         name_box.setSpacing(2)
-        lbl_pt_title = QLabel(self.pt["name"])
+        lbl_pt_title = QLabel(profile["name"])
         lbl_pt_title.setStyleSheet(
             "QLabel { color: #F8FAFC; font-size: 18px; font-weight: bold; "
             "background: transparent; border: none; }"
@@ -954,22 +1004,7 @@ class PtPortalWindow(QMainWindow):
         metrics_grid = QGridLayout()
         metrics_grid.setSpacing(12)
 
-        metrics = [
-            (
-                "👥 Học Viên Phụ Trách",
-                f"{self.pt.get('active_students', 0)} người",
-                "#38BDF8",
-            ),
-            (
-                "⭐ Đánh Giá HLV",
-                f"{self.pt['rating']} ★ (28 đánh giá)",
-                "#FBBF24",
-            ),
-            ("🏋️ Đã Hoàn Thành", "142 ca", "#34D399"),
-            ("📅 Ca Sắp Tới", "8 ca", "#C084FC"),
-        ]
-
-        for idx, (title, val, col) in enumerate(metrics):
+        for idx, (title, val, col) in enumerate(profile["metrics"]):
             m_card = QFrame()
             m_card.setStyleSheet(
                 "QFrame { background-color: #0F172A; border-radius: 8px; "
@@ -1010,16 +1045,7 @@ class PtPortalWindow(QMainWindow):
         )
         d_layout.addWidget(lbl_info_title)
 
-        rows = [
-            ("Mã huấn luyện viên:", self.pt.get("id", "PT01")),
-            ("Họ và tên HLV:", self.pt.get("name", "Huấn Luyện Viên")),
-            ("Số điện thoại liên hệ:", self.pt.get("phone", "Chưa cập nhật")),
-            (
-                "Địa chỉ email cá nhân:",
-                self.pt.get("email", "pt.hung@gympro.vn"),
-            ),
-        ]
-        for k, v in rows:
+        for k, v in profile["detail_rows"]:
             r = QHBoxLayout()
             lbl_k = QLabel(k)
             lbl_k.setStyleSheet(
