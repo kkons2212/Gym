@@ -95,14 +95,14 @@ class CheckInService:
             user = self.user_repo.find_by_phone_or_username(key)
             if user:
                 subscription = self.sub_repo.find_active_by_username(
-                    user.username
+                    user.get_username()
                 )
                 if (
                     not subscription
                     and hasattr(self.sub_repo, "find_latest_by_username")
                 ):
                     candidate = self.sub_repo.find_latest_by_username(
-                        user.username
+                        user.get_username()
                     )
                     if isinstance(candidate, MemberSubscription):
                         subscription = candidate
@@ -117,7 +117,7 @@ class CheckInService:
             )
             raise CheckInDeniedException(
                 DenialReason.SUBSCRIPTION_NOT_FOUND.value,
-                username=user.username if user else key,
+                username=user.get_username() if user else key,
             )
 
         # 3. Kiểm tra tính hợp lệ của tài khoản người dùng
@@ -131,7 +131,7 @@ class CheckInService:
             )
             raise CheckInDeniedException(
                 reason,
-                username=user.username,
+                username=user.get_username(),
                 check_in_id=check_in_id,
                 denial_code=self._classify_denial_code(subscription, reason),
                 member_info=self._build_member_info(user, subscription),
@@ -148,7 +148,7 @@ class CheckInService:
             )
             raise CheckInDeniedException(
                 reason,
-                username=user.username,
+                username=user.get_username(),
                 check_in_id=check_in_id,
                 denial_code=self._classify_denial_code(subscription, reason),
                 member_info=self._build_member_info(user, subscription),
@@ -159,7 +159,7 @@ class CheckInService:
         check_in_id = f"CK{uuid4().hex[:6].upper()}"
         success_log = CheckInLog(
             check_in_id=check_in_id,
-            username=user.username,
+            username=user.get_username(),
             check_in_at=now_dt,
             status=CheckInStatus.SUCCESS.value,
             denial_reason=None,
@@ -192,7 +192,7 @@ class CheckInService:
             )
             raise CheckInDeniedException(
                 reason,
-                username=user.username,
+                username=user.get_username(),
                 check_in_id=denied_check_in_id,
                 denial_code=self._classify_denial_code(subscription, reason),
                 member_info=self._build_member_info(user, subscription),
@@ -207,8 +207,8 @@ class CheckInService:
 
         logger.info(
             "Điểm danh thành công: user=%s, name=%s, plan=%s, remaining=%s",
-            user.username,
-            user.full_name,
+            user.get_username(),
+            user.get_full_name(),
             plan_name,
             subscription.remaining_check_in_sessions,
         )
@@ -217,9 +217,9 @@ class CheckInService:
             "success": True,
             "check_in_id": check_in_id,
             "check_in_at": now_dt,
-            "username": user.username,
-            "full_name": user.full_name or user.username,
-            "phone": user.phone or "",
+            "username": user.get_username(),
+            "full_name": user.get_full_name() or user.get_username(),
+            "phone": user.get_phone() or "",
             "plan_name": plan_name,
             "end_date": subscription.end_date,
             "remaining_sessions": subscription.remaining_check_in_sessions,
@@ -237,7 +237,7 @@ class CheckInService:
         check_in_id = f"CK{uuid4().hex[:6].upper()}"
         denial_log = CheckInLog(
             check_in_id=check_in_id,
-            username=user.username,
+            username=user.get_username(),
             check_in_at=datetime.now(),
             status=CheckInStatus.DENIED.value,
             denial_reason=reason,
@@ -255,8 +255,8 @@ class CheckInService:
         plan = self.plan_repo.get_by_id(subscription.plan_id)
         plan_name = plan.name if plan else subscription.plan_id
         return {
-            "username": user.username,
-            "full_name": user.full_name or user.username,
+            "username": user.get_username(),
+            "full_name": user.get_full_name() or user.get_username(),
             "plan_name": plan_name,
             "end_date": subscription.end_date,
             "freeze_start_date": subscription.freeze_start_date,

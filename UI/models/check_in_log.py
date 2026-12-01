@@ -32,6 +32,48 @@ class CheckInLog(BaseModel):
     subscription_id: Optional[str] = None
     verified_by_admin_id: Optional[str] = None
 
+    def get_check_in_id(self) -> str:
+        return self.check_in_id
+
+    def set_check_in_id(self, value: str) -> None:
+        self.check_in_id = value
+
+    def get_username(self) -> str:
+        return self.username
+
+    def set_username(self, value: str) -> None:
+        self.username = value
+
+    def get_check_in_at(self) -> Optional[datetime]:
+        return self.check_in_at
+
+    def set_check_in_at(self, value: Optional[datetime]) -> None:
+        self.check_in_at = value
+
+    def get_status(self) -> str:
+        return self.status
+
+    def set_status(self, value: str) -> None:
+        self.status = value
+
+    def get_denial_reason(self) -> Optional[str]:
+        return self.denial_reason
+
+    def set_denial_reason(self, value: Optional[str]) -> None:
+        self.denial_reason = value
+
+    def get_subscription_id(self) -> Optional[str]:
+        return self.subscription_id
+
+    def set_subscription_id(self, value: Optional[str]) -> None:
+        self.subscription_id = value
+
+    def get_verified_by_admin_id(self) -> Optional[str]:
+        return self.verified_by_admin_id
+
+    def set_verified_by_admin_id(self, value: Optional[str]) -> None:
+        self.verified_by_admin_id = value
+
     def is_success(self) -> bool:
         """Kiểm tra lượt điểm danh có thành công hay không."""
         return self.status == CheckInStatus.SUCCESS.value

@@ -47,6 +47,90 @@ class Invoice(BaseModel):
     created_by_admin_id: Optional[str] = None
     check_in_log_id: Optional[str] = None
 
+    def get_invoice_id(self) -> str:
+        return self.invoice_id
+
+    def set_invoice_id(self, value: str) -> None:
+        self.invoice_id = value
+
+    def get_username(self) -> str:
+        return self.username
+
+    def set_username(self, value: str) -> None:
+        self.username = value
+
+    def get_subscription_id(self) -> str:
+        return self.subscription_id
+
+    def set_subscription_id(self, value: str) -> None:
+        self.subscription_id = value
+
+    def get_invoice_code(self) -> Optional[str]:
+        return self.invoice_code
+
+    def set_invoice_code(self, value: Optional[str]) -> None:
+        self.invoice_code = value
+
+    def get_transaction_type(self) -> str:
+        return self.transaction_type
+
+    def set_transaction_type(self, value: str) -> None:
+        self.transaction_type = value
+
+    def get_subtotal_amount(self) -> float:
+        return self.subtotal_amount
+
+    def set_subtotal_amount(self, value: float) -> None:
+        self.subtotal_amount = value
+
+    def get_total_amount(self) -> float:
+        return self.total_amount
+
+    def set_total_amount(self, value: float) -> None:
+        self.total_amount = value
+
+    def get_payment_method(self) -> str:
+        return self.payment_method
+
+    def set_payment_method(self, value: str) -> None:
+        self.payment_method = value
+
+    def get_status(self) -> str:
+        return self.status
+
+    def set_status(self, value: str) -> None:
+        self.status = value
+
+    def get_refund_amount(self) -> float:
+        return self.refund_amount
+
+    def set_refund_amount(self, value: float) -> None:
+        self.refund_amount = value
+
+    def get_refund_reason(self) -> Optional[str]:
+        return self.refund_reason
+
+    def set_refund_reason(self, value: Optional[str]) -> None:
+        self.refund_reason = value
+
+    def get_paid_at(self) -> Optional[date]:
+        return self.paid_at
+
+    def set_paid_at(self, value: Optional[date]) -> None:
+        self.paid_at = value
+
+    def get_created_by_admin_id(self) -> Optional[str]:
+        return self.created_by_admin_id
+
+    def set_created_by_admin_id(self, value: Optional[str]) -> None:
+        self.created_by_admin_id = value
+
+    def get_check_in_log_id(self) -> Optional[str]:
+        return self.check_in_log_id
+
+    def set_check_in_log_id(self, value: Optional[str]) -> None:
+        self.check_in_log_id = value
+
     def __post_init__(self) -> None:
         """Kiểm tra tính hợp lệ của phương thức thanh toán (Zero POS rule)."""
         allowed = {PaymentMethod.CASH.value, PaymentMethod.VIETQR.value}

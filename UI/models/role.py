@@ -14,3 +14,15 @@ class Role(BaseModel):
 
     role_id: str
     role_name: Optional[str] = None
+
+    def get_role_id(self) -> str:
+        return self.role_id
+
+    def set_role_id(self, value: str) -> None:
+        self.role_id = value
+
+    def get_role_name(self) -> Optional[str]:
+        return self.role_name
+
+    def set_role_name(self, value: Optional[str]) -> None:
+        self.role_name = value

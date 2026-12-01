@@ -651,8 +651,8 @@ class RegisterMemberDialog(QDialog):
         layout.addWidget(title)
 
         detail = QLabel(
-            f"{member.full_name}\n"
-            f"Mã hội viên: {member.username}\n"
+            f"{member.get_full_name()}\n"
+            f"Mã hội viên: {member.get_username()}\n"
             f"Gói tập: {plan.name}"
         )
         detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
