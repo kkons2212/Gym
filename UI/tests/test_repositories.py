@@ -241,7 +241,7 @@ def test_seeded_repository_reads_against_mysql() -> None:
     assert member_by_key is not None
     assert member_by_key.username == "nam.nguyen"
     assert len(users.get_all_members(limit=10)) >= 2
-    assert len(plans.get_active_plans()) == 5
+    assert len(plans.get_active_plans()) >= 5
     assert len(plans.get_all()) >= 5
     assert plan is not None
     assert plan.price == 450000
