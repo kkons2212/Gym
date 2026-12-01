@@ -32,8 +32,8 @@ class SubscriptionRepository(BaseRepository[MemberSubscription]):
             "(`SubscriptionId`, `QrCode`, `StartDate`, `EndDate`, "
             "`RemainingCheckInSessions`, `RemainingPtSessions`, "
             "`FreezeStartDate`, `FreezeEndDate`, `Status`, `created_at`, "
-            "`UserName`, `AssignedPtId`, `PlanId`, `PTSessionId`) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            "`UserName`, `AssignedPtId`, `PlanId`) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         )
         params = (
             subscription.subscription_id,
@@ -49,7 +49,6 @@ class SubscriptionRepository(BaseRepository[MemberSubscription]):
             subscription.username,
             subscription.assigned_pt_id,
             subscription.plan_id,
-            subscription.pt_session_id,
         )
         self.execute_with_cursor(cursor, query, params)
 
