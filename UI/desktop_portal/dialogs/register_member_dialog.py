@@ -38,7 +38,9 @@ from exceptions import (
     ValidationException,
 )
 from models.package_plan import PackagePlan
-from services.member_service import MemberService
+from repositories.package_plan_repository import PackagePlanRepository
+from services.invoice_service import InvoiceService
+from services.member_account_service import MemberAccountService
 from services.vietqr_service import VietQrService
 
 
@@ -89,12 +91,22 @@ class RegisterMemberDialog(QDialog):
     def __init__(
         self,
         parent=None,
-        member_service: Optional[MemberService] = None,
+        account_service: Optional[MemberAccountService] = None,
+        invoice_service: Optional[InvoiceService] = None,
         vietqr_service: Optional[VietQrService] = None,
         preferred_plan_id: Optional[str] = None,
+        plan_repo: Optional[PackagePlanRepository] = None,
     ) -> None:
         super().__init__(parent)
-        self.member_service = member_service or MemberService()
+        self.invoice_service = invoice_service or InvoiceService()
+        self.account_service = account_service or MemberAccountService(
+            invoice_service=self.invoice_service
+        )
+        self.plan_repo = (
+            plan_repo
+            or getattr(self.account_service, "plan_repo", None)
+            or PackagePlanRepository()
+        )
         self.vietqr_service = vietqr_service or VietQrService()
         self.preferred_plan_id = preferred_plan_id
         self._is_submitting = False
@@ -416,7 +428,7 @@ class RegisterMemberDialog(QDialog):
 
     def _load_active_plans(self) -> None:
         try:
-            plans = self.member_service.plan_repo.get_active_plans()
+            plans = self.plan_repo.get_active_plans()
         except DatabaseTransactionException as err:
             self._show_status(str(err))
             self.submit_button.setEnabled(False)
@@ -551,7 +563,7 @@ class RegisterMemberDialog(QDialog):
 
         self._set_busy(True)
         try:
-            plan = self.member_service.validate_registration(
+            plan = self.account_service.validate_registration(
                 full_name=name,
                 phone=phone,
                 plan_id=plan_id,
@@ -604,7 +616,7 @@ class RegisterMemberDialog(QDialog):
             else (0 if self.cbo_gender.currentIndex() == 1 else None)
         )
         try:
-            result = self.member_service.register_member_with_package(
+            result = self.account_service.register_member_with_package(
                 full_name=self.txt_name.text().strip(),
                 phone=self.txt_phone.text().strip(),
                 plan_id=plan.plan_id,
@@ -642,7 +654,7 @@ class RegisterMemberDialog(QDialog):
             self._show_success(result, plan)
 
     def _start_vietqr_payment(self, plan: PackagePlan) -> None:
-        invoice_code = self.member_service.generate_invoice_code()
+        invoice_code = self.invoice_service.generate_invoice_code()
         self._set_busy(True)
         self.status_label.setText("Đang tạo mã VietQR…")
         self.status_label.show()

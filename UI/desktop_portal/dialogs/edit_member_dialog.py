@@ -22,7 +22,7 @@ from exceptions import (
     DuplicateUserException,
     ValidationException,
 )
-from services.member_service import MemberService
+from services.member_account_service import MemberAccountService
 from styles.color_tokens import (
     INPUT_BG,
     LAYER_BG,
@@ -39,11 +39,11 @@ class EditMemberDialog(QDialog):
         self,
         member: Dict[str, Any],
         parent=None,
-        member_service: Optional[MemberService] = None,
+        account_service: Optional[MemberAccountService] = None,
     ) -> None:
         super().__init__(parent)
         self.member = member
-        self.member_service = member_service or MemberService()
+        self.account_service = account_service or MemberAccountService()
         self.result_data: Optional[Dict[str, Any]] = None
 
         self.setWindowTitle("Cập nhật thông tin hội viên")
@@ -169,7 +169,7 @@ class EditMemberDialog(QDialog):
         return container
 
     def save_changes(self) -> None:
-        """Validate and persist updated member profile via MemberService."""
+        """Validate and persist updated member profile via MemberAccountService."""
         self.lbl_error.clear()
         self.lbl_error.hide()
 
@@ -180,7 +180,7 @@ class EditMemberDialog(QDialog):
         gender = self.cbo_gender.currentData()
 
         try:
-            self.result_data = self.member_service.update_member_profile(
+            self.result_data = self.account_service.update_member_profile(
                 username=username,
                 full_name=full_name,
                 phone=phone,

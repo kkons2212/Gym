@@ -16,16 +16,16 @@ import pytest
 from constants import CheckInMethod, CheckInStatus, PaymentMethod, SubscriptionStatus
 from database.db_connection import db
 from services.checkin_service import CheckInService
-from services.member_service import MemberService
+from services.member_account_service import MemberAccountService
 
 
 @pytest.fixture
 def live_services():
     """Initialize live services connected to the Docker MySQL container."""
-    member_service = MemberService()
+    account_service = MemberAccountService()
     checkin_service = CheckInService()
     return {
-        "member_service": member_service,
+        "account_service": account_service,
         "checkin_service": checkin_service,
     }
 
@@ -34,7 +34,7 @@ def test_complete_member_lifecycle_e2e(live_services):
     # -------------------------------------------------------------------------
     # ARRANGE: Unique test data
     # -------------------------------------------------------------------------
-    member_service: MemberService = live_services["member_service"]
+    account_service: MemberAccountService = live_services["account_service"]
     checkin_service: CheckInService = live_services["checkin_service"]
 
     unique_suffix = uuid4().hex[:6]
@@ -49,7 +49,7 @@ def test_complete_member_lifecycle_e2e(live_services):
         # ---------------------------------------------------------------------
         # ACT 1: Đăng ký hội viên mới với gói 12 buổi
         # ---------------------------------------------------------------------
-        reg_result = member_service.register_member_with_package(
+        reg_result = account_service.register_member_with_package(
             full_name=test_name,
             phone=test_phone,
             plan_id=test_plan_id,

@@ -34,7 +34,11 @@ from desktop_portal.dialogs.register_member_dialog import RegisterMemberDialog
 from desktop_portal.dialogs.renew_upgrade_dialog import RenewUpgradeDialog
 from exceptions import DatabaseTransactionException
 from repositories.subscription_repository import SubscriptionRepository
-from services.member_service import MemberService
+from services.invoice_service import InvoiceService
+from services.member_account_service import MemberAccountService
+from services.subscription_lifecycle_service import (
+    SubscriptionLifecycleService,
+)
 from styles.color_tokens import (
     STATUS_DANGER,
     STATUS_SUCCESS,
@@ -50,12 +54,23 @@ class MembersPage(QWidget):
         self,
         parent=None,
         subscription_repo: Optional[SubscriptionRepository] = None,
-        member_service: Optional[MemberService] = None,
+        account_service: Optional[MemberAccountService] = None,
+        subscription_service: Optional[SubscriptionLifecycleService] = None,
+        invoice_service: Optional[InvoiceService] = None,
     ) -> None:
         super().__init__(parent)
         self.subscription_repo = subscription_repo or SubscriptionRepository()
-        self.member_service = member_service or MemberService(
-            sub_repo=self.subscription_repo
+        self.invoice_service = invoice_service or InvoiceService()
+        self.account_service = account_service or MemberAccountService(
+            sub_repo=self.subscription_repo,
+            invoice_service=self.invoice_service,
+        )
+        self.subscription_service = (
+            subscription_service
+            or SubscriptionLifecycleService(
+                sub_repo=self.subscription_repo,
+                invoice_service=self.invoice_service,
+            )
         )
         self._members: List[Dict[str, Any]] = []
         self._skip_next_show = True
@@ -258,9 +273,9 @@ class MembersPage(QWidget):
         try:
             if (
                 hasattr(self.subscription_repo, "sync_scheduled_freezes")
-                and hasattr(self.member_service, "sync_due_freezes")
+                and hasattr(self.subscription_service, "sync_due_freezes")
             ):
-                self.member_service.sync_due_freezes()
+                self.subscription_service.sync_due_freezes()
             rows = self.subscription_repo.get_member_summaries()
         except DatabaseTransactionException as err:
             self.status_label.setText(str(err))
@@ -402,7 +417,11 @@ class MembersPage(QWidget):
         self.render_table(filtered)
 
     def open_register_dialog(self) -> None:
-        dialog = RegisterMemberDialog(self, member_service=self.member_service)
+        dialog = RegisterMemberDialog(
+            self,
+            account_service=self.account_service,
+            invoice_service=self.invoice_service,
+        )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._load_members()
 
@@ -411,21 +430,21 @@ class MembersPage(QWidget):
 
     def open_edit_dialog(self, member: Dict[str, Any]) -> None:
         dialog = EditMemberDialog(
-            member, self, member_service=self.member_service
+            member, self, account_service=self.account_service
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._load_members()
 
     def open_freeze_dialog(self, member: Dict[str, Any]) -> None:
         dialog = FreezeSubscriptionDialog(
-            member, self, member_service=self.member_service
+            member, self, subscription_service=self.subscription_service
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._load_members()
 
     def open_cancel_dialog(self, member: Dict[str, Any]) -> None:
         dialog = CancelSubscriptionDialog(
-            member, self, member_service=self.member_service
+            member, self, subscription_service=self.subscription_service
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._load_members()
@@ -459,7 +478,10 @@ class MembersPage(QWidget):
             return
 
         dialog = RenewUpgradeDialog(
-            member, self, member_service=self.member_service
+            member,
+            self,
+            subscription_service=self.subscription_service,
+            invoice_service=self.invoice_service,
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._load_members()

@@ -20,7 +20,7 @@ from exceptions import (
     ValidationException,
 )
 from services.checkin_service import CheckInService
-from services.member_service import MemberService
+from services.member_account_service import MemberAccountService
 from services.vietqr_service import VietQrService
 from database.db_connection import db
 
@@ -29,7 +29,7 @@ from database.db_connection import db
 def services():
     return {
         "vietqr": VietQrService(),
-        "member": MemberService(),
+        "member": MemberAccountService(),
         "checkin": CheckInService(),
     }
 

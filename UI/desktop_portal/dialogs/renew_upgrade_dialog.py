@@ -29,7 +29,10 @@ from exceptions import (
 )
 from models.package_plan import PackagePlan
 from repositories.package_plan_repository import PackagePlanRepository
-from services.member_service import MemberService
+from services.invoice_service import InvoiceService
+from services.subscription_lifecycle_service import (
+    SubscriptionLifecycleService,
+)
 from services.vietqr_service import VietQrService
 from styles.color_tokens import (
     ACCENT_HOVER,
@@ -81,16 +84,23 @@ class RenewUpgradeDialog(QDialog):
         self,
         member: Dict[str, Any],
         parent=None,
-        member_service: Optional[MemberService] = None,
+        subscription_service: Optional[SubscriptionLifecycleService] = None,
+        invoice_service: Optional[InvoiceService] = None,
         plan_repo: Optional[PackagePlanRepository] = None,
         vietqr_service: Optional[VietQrService] = None,
     ) -> None:
         super().__init__(parent)
         self.member = member
-        self.member_service = member_service or MemberService()
+        self.invoice_service = invoice_service or InvoiceService()
+        self.subscription_service = (
+            subscription_service
+            or SubscriptionLifecycleService(
+                invoice_service=self.invoice_service
+            )
+        )
         self.plan_repo = (
             plan_repo
-            or getattr(self.member_service, "plan_repo", None)
+            or getattr(self.subscription_service, "plan_repo", None)
             or PackagePlanRepository()
         )
         self.vietqr_service = vietqr_service or VietQrService()
@@ -316,7 +326,7 @@ class RenewUpgradeDialog(QDialog):
         self, active_plans: List[PackagePlan]
     ) -> float:
         sub_id = str(self.member.get("subscription_id") or "")
-        sub_repo = getattr(self.member_service, "sub_repo", None)
+        sub_repo = getattr(self.subscription_service, "sub_repo", None)
         if sub_repo and sub_id:
             try:
                 sub = sub_repo.get_by_id(sub_id)
@@ -397,7 +407,7 @@ class RenewUpgradeDialog(QDialog):
             return
 
         try:
-            quote = self.member_service.calculate_renew_or_upgrade_quote(
+            quote = self.subscription_service.calculate_renew_or_upgrade_quote(
                 **args
             )
         except (
@@ -453,7 +463,7 @@ class RenewUpgradeDialog(QDialog):
         self._clear_error()
         args = self._current_mode_args()
         try:
-            quote = self.member_service.calculate_renew_or_upgrade_quote(
+            quote = self.subscription_service.calculate_renew_or_upgrade_quote(
                 **args
             )
         except (
@@ -477,7 +487,7 @@ class RenewUpgradeDialog(QDialog):
             self._persist_operation(PaymentMethod.VIETQR.value, None)
             return
 
-        invoice_code = self.member_service.generate_invoice_code()
+        invoice_code = self.invoice_service.generate_invoice_code()
         self._set_busy(True)
         task = _QrGenerationTask(self.vietqr_service, amount, invoice_code)
         task.signals.finished.connect(
@@ -528,7 +538,7 @@ class RenewUpgradeDialog(QDialog):
     ) -> None:
         args = self._current_mode_args()
         try:
-            result = self.member_service.renew_or_upgrade_subscription(
+            result = self.subscription_service.renew_or_upgrade_subscription(
                 subscription_id=args["subscription_id"],
                 mode=args["mode"],
                 payment_method=payment_method,

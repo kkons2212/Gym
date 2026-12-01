@@ -20,7 +20,9 @@ from exceptions import (
     DatabaseTransactionException,
     ValidationException,
 )
-from services.member_service import MemberService
+from services.subscription_lifecycle_service import (
+    SubscriptionLifecycleService,
+)
 from styles.color_tokens import (
     ACCENT_PRIMARY,
     STATUS_DANGER,
@@ -36,11 +38,13 @@ class CancelSubscriptionDialog(QDialog):
         self,
         member: Dict[str, Any],
         parent=None,
-        member_service: Optional[MemberService] = None,
+        subscription_service: Optional[SubscriptionLifecycleService] = None,
     ) -> None:
         super().__init__(parent)
         self.member = member
-        self.member_service = member_service or MemberService()
+        self.subscription_service = (
+            subscription_service or SubscriptionLifecycleService()
+        )
         self.result_data: Optional[Dict[str, Any]] = None
 
         self.setWindowTitle("Xác nhận hủy đăng ký gói tập")
@@ -167,7 +171,7 @@ class CancelSubscriptionDialog(QDialog):
         layout.addLayout(btn_row)
 
     def confirm_cancel(self) -> None:
-        """Submit subscription cancellation request via MemberService."""
+        """Submit subscription cancellation request via SubscriptionLifecycleService."""
         self.lbl_error.clear()
         self.lbl_error.hide()
 
@@ -175,7 +179,7 @@ class CancelSubscriptionDialog(QDialog):
         reason = self.txt_reason.toPlainText().strip()
 
         try:
-            self.result_data = self.member_service.cancel_subscription(
+            self.result_data = self.subscription_service.cancel_subscription(
                 subscription_id=sub_id,
                 reason=reason,
             )
