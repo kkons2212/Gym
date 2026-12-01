@@ -188,7 +188,8 @@ ON DUPLICATE KEY UPDATE `RoleName` = VALUES(`RoleName`);
 INSERT INTO `User` (`UserName`, `RoleID`, `FullName`, `Phone`, `Email`, `PasswordHash`, `Gender`, `Status`, `created_at`) VALUES
 ('admin', 'ADMIN', 'Quản Trị Hệ Thống', '0901234567', 'admin@gymsystem.vn', 'admin123', 1, 'ACTIVE', CURDATE()),
 ('pt01', 'PT', 'Nguyễn Văn Thành (PT)', '0912345678', 'thanh.pt@gymsystem.vn', 'trainer123', 1, 'ACTIVE', CURDATE()),
-('member01', 'MEMBER', 'Trần Văn An', '0987654321', 'an.tran@example.com', 'member123', 1, 'ACTIVE', CURDATE())
+('member01', 'MEMBER', 'Trần Văn An', '0987654322', 'an.tran@example.com', 'member123', 1, 'ACTIVE', CURDATE()),
+('nam.nguyen', 'MEMBER', 'Nguyễn Hoàng Nam', '0987654321', 'nam.nguyen@gmail.com', 'member123', 1, 'ACTIVE', '2026-01-15')
 ON DUPLICATE KEY UPDATE
     `RoleID` = VALUES(`RoleID`),
     `FullName` = VALUES(`FullName`),
@@ -199,22 +200,37 @@ INSERT INTO `PackagePlan` (`PlanId`, `Name`, `Description`, `DurationDays`, `Pri
 ('PLAN01', 'Gói 1 Tháng Tiêu Chuẩn', 'Tập gym không giới hạn giờ trong 30 ngày', 30, 500000, 30, 0, 0, 1),
 ('PLAN02', 'Gói 3 Tháng Thể Thao', 'Gồm 90 ngày tập gym kèm 5 buổi PT định hướng', 90, 1350000, 90, 1, 5, 1),
 ('PLAN03', 'Gói 6 Tháng Platinum', 'Tập gym 180 ngày kèm 10 buổi PT và tủ locker riêng', 180, 2500000, 180, 1, 10, 1),
-('PLAN04', 'Gói 1 Năm VIP', 'Tập gym 365 ngày kèm 20 buổi PT và phòng xông hơi', 365, 4500000, 365, 1, 20, 1)
+('PLAN04', 'Gói 1 Năm VIP', 'Tập gym 365 ngày kèm 20 buổi PT và phòng xông hơi', 365, 4500000, 365, 1, 20, 1),
+('PKG01', 'Gym Standard 1 Tháng', 'Tập luyện không giới hạn khung giờ, phòng tắm nóng lạnh, tủ locker tiêu chuẩn.', 30, 450000, 30, 0, 0, 1),
+('PKG02', 'Gym Standard 3 Tháng', 'Tiết kiệm 150K, tặng 01 bình lắc GymPro, miễn phí đo InBody định kỳ.', 90, 1200000, 90, 0, 0, 1),
+('PKG03', 'VIP Platinum 12 Tháng', 'Toàn quyền sử dụng Gym + Yoga + Xông hơi Sauna, tặng 02 buổi định hướng cùng PT.', 365, 4500000, 365, 0, 2, 1),
+('PKG04', 'Gói HLV Kèm Riêng PT 1-1 (12 Buổi)', '1 kèm 1 giáo án cá nhân hóa, đo chỉ số InBody mỗi tuần, cam kết form chuẩn.', 60, 3600000, 12, 1, 12, 1),
+('PKG05', 'Gói HLV Kèm Riêng PT 1-1 (24 Buổi)', 'Thực đơn dinh dưỡng chi tiết, theo dõi 24/7, cam kết tăng cơ giảm mỡ rõ rệt.', 90, 6800000, 24, 1, 24, 1)
 ON DUPLICATE KEY UPDATE
     `Name` = VALUES(`Name`),
     `Description` = VALUES(`Description`);
 
--- 3.4. Nạp hợp đồng gói tập và thông báo mẫu cho tài khoản thử nghiệm (member01 & pt01)
+-- 3.4. Nạp hợp đồng gói tập, hóa đơn và thông báo mẫu
 INSERT IGNORE INTO `MemberSubscription` (
     `SubscriptionId`, `QrCode`, `StartDate`, `EndDate`,
     `RemainingCheckInSessions`, `RemainingPtSessions`,
     `Status`, `created_at`, `UserName`, `AssignedPtId`, `PlanId`
-) VALUES (
+) VALUES
+(
     'SUB-MEM01', 'GYM-member01-3D37D0F092E04571',
     CURDATE(), DATE_ADD(CURDATE(), INTERVAL 90 DAY),
     30, 5,
     'ACTIVE', CURDATE(), 'member01', 'pt01', 'PLAN02'
+),
+(
+    'SUB001', 'QR-HV1001-PKG03-ACTIVE',
+    '2026-01-15', '2027-01-15',
+    350, 2,
+    'ACTIVE', '2026-01-15', 'nam.nguyen', 'pt01', 'PKG03'
 );
+
+INSERT IGNORE INTO `Invoice` (`InvoiceId`, `InvoiceCode`, `TransactionType`, `TotalAmount`, `PaymentMethod`, `Status`, `paid_at`, `UserName`, `SubscriptionId`, `CreatedByAdminId`) VALUES
+('INV001', 'INV-20260115-001', 'PACKAGE_REGISTRATION', 4500000, 'VIETQR', 'PAID', '2026-01-15', 'nam.nguyen', 'SUB001', 'admin');
 
 INSERT IGNORE INTO `Notification` (`NotificationId`, `Title`, `Message`, `IsRead`, `CreatedAt`, `UserName`) VALUES
 ('NOTIF001', 'Chào mừng bạn đến với Gym Master!', 'Tài khoản của bạn đã được kích hoạt thành công. Thẻ hội viên và mã QR điểm danh đã sẵn sàng sử dụng.', 0, CURDATE(), 'member01'),
