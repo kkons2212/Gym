@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
-from dataclasses import dataclass
 from datetime import date
-from typing import Any, Dict, Optional, Type
+from typing import Any, ClassVar, Dict, Optional, Tuple, Type
 
 from constants import RoleID, UserStatus
 from exceptions import ValidationException
 from models.base_model import BaseModel
 
 
-@dataclass
 class User(BaseModel):
     """Thực thể Người dùng / Hội viên / Nhân viên phòng tập.
 
@@ -28,15 +27,39 @@ class User(BaseModel):
         created_at: Ngày tạo hồ sơ.
     """
 
-    username: str
-    role_id: str = RoleID.MEMBER.value
-    full_name: Optional[str] = None
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    password_hash: Optional[str] = None
-    gender: Optional[int] = 1
-    status: str = UserStatus.ACTIVE.value
-    created_at: Optional[date] = None
+    model_fields: ClassVar[Tuple[str, ...]] = (
+        "username",
+        "role_id",
+        "full_name",
+        "phone",
+        "email",
+        "password_hash",
+        "gender",
+        "status",
+        "created_at",
+    )
+
+    def __init__(
+        self,
+        username: str,
+        role_id: str = RoleID.MEMBER.value,
+        full_name: Optional[str] = None,
+        phone: Optional[str] = None,
+        email: Optional[str] = None,
+        password_hash: Optional[str] = None,
+        gender: Optional[int] = 1,
+        status: str = UserStatus.ACTIVE.value,
+        created_at: Optional[date] = None,
+    ) -> None:
+        self.username = username
+        self.role_id = role_id
+        self.full_name = full_name
+        self.phone = phone
+        self.email = email
+        self.password_hash = password_hash
+        self.gender = gender
+        self.status = status
+        self.created_at = created_at
 
     @classmethod
     def from_row(cls: Type["User"], row: Dict[str, Any]) -> "User":
@@ -59,6 +82,97 @@ class User(BaseModel):
         }
         model_type = role_models.get(str(role_id), User)
         return model_type._from_row(row)
+
+    @property
+    def username(self) -> str:
+        return self._username
+
+    @username.setter
+    def username(self, value: str) -> None:
+        self._username = self._validate_non_empty(
+            value, "username", "Tên đăng nhập"
+        )
+
+    @property
+    def role_id(self) -> str:
+        return self._role_id
+
+    @role_id.setter
+    def role_id(self, value: str) -> None:
+        self._role_id = self._validate_enum_value(
+            value, RoleID, "role_id", "Vai trò"
+        )
+
+    @property
+    def full_name(self) -> Optional[str]:
+        return self._full_name
+
+    @full_name.setter
+    def full_name(self, value: Optional[str]) -> None:
+        self._full_name = self._validate_optional_non_empty(
+            value, "full_name", "Họ và tên"
+        )
+
+    @property
+    def phone(self) -> Optional[str]:
+        return self._phone
+
+    @phone.setter
+    def phone(self, value: Optional[str]) -> None:
+        self._phone = self._validate_optional_non_empty(
+            value, "phone", "Số điện thoại"
+        )
+
+    @property
+    def email(self) -> Optional[str]:
+        return self._email
+
+    @email.setter
+    def email(self, value: Optional[str]) -> None:
+        self._email = self._validate_optional_non_empty(
+            value, "email", "Email"
+        )
+
+    @property
+    def password_hash(self) -> Optional[str]:
+        return self._password_hash
+
+    @password_hash.setter
+    def password_hash(self, value: Optional[str]) -> None:
+        self._password_hash = self._validate_optional_non_empty(
+            value, "password_hash", "Mật khẩu"
+        )
+
+    @property
+    def gender(self) -> Optional[int]:
+        return self._gender
+
+    @gender.setter
+    def gender(self, value: Optional[int]) -> None:
+        if value is None:
+            self._gender = None
+            return
+        self._gender = self._validate_binary_flag(value, "gender", "Giới tính")
+
+    @property
+    def status(self) -> str:
+        return self._status
+
+    @status.setter
+    def status(self, value: str) -> None:
+        self._status = self._validate_enum_value(
+            value, UserStatus, "status", "Trạng thái tài khoản"
+        )
+
+    @property
+    def created_at(self) -> Optional[date]:
+        return self._created_at
+
+    @created_at.setter
+    def created_at(self, value: Optional[date]) -> None:
+        self._created_at = self._validate_optional_date(
+            value, "created_at", "Ngày tạo"
+        )
 
     def get_username(self) -> str:
         return self.username
@@ -125,7 +239,6 @@ class User(BaseModel):
             return False
         if password_hash == password:
             return True
-        import hashlib
         return (
             password_hash.lower()
             == hashlib.sha256(password.encode("utf-8")).hexdigest().lower()

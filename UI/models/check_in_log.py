@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
+from typing import ClassVar, Optional, Tuple
 
 from constants import CheckInStatus
 from models.base_model import BaseModel
 
 
-@dataclass
 class CheckInLog(BaseModel):
     """Thực thể Nhật ký điểm danh của hội viên vào phòng tập.
 
@@ -24,13 +22,103 @@ class CheckInLog(BaseModel):
         username: Mã hội viên (FK -> User).
     """
 
-    check_in_id: str
-    username: str
-    check_in_at: Optional[datetime] = None
-    status: str = CheckInStatus.SUCCESS.value
-    denial_reason: Optional[str] = None
-    subscription_id: Optional[str] = None
-    verified_by_admin_id: Optional[str] = None
+    model_fields: ClassVar[Tuple[str, ...]] = (
+        "check_in_id",
+        "username",
+        "check_in_at",
+        "status",
+        "denial_reason",
+        "subscription_id",
+        "verified_by_admin_id",
+    )
+
+    def __init__(
+        self,
+        check_in_id: str,
+        username: str,
+        check_in_at: Optional[datetime] = None,
+        status: str = CheckInStatus.SUCCESS.value,
+        denial_reason: Optional[str] = None,
+        subscription_id: Optional[str] = None,
+        verified_by_admin_id: Optional[str] = None,
+    ) -> None:
+        self.check_in_id = check_in_id
+        self.username = username
+        self.check_in_at = check_in_at
+        self.status = status
+        self.denial_reason = denial_reason
+        self.subscription_id = subscription_id
+        self.verified_by_admin_id = verified_by_admin_id
+
+    @property
+    def check_in_id(self) -> str:
+        return self._check_in_id
+
+    @check_in_id.setter
+    def check_in_id(self, value: str) -> None:
+        self._check_in_id = self._validate_non_empty(
+            value, "check_in_id", "Mã điểm danh"
+        )
+
+    @property
+    def username(self) -> str:
+        return self._username
+
+    @username.setter
+    def username(self, value: str) -> None:
+        self._username = self._validate_non_empty(
+            value, "username", "Tên đăng nhập"
+        )
+
+    @property
+    def check_in_at(self) -> Optional[datetime]:
+        return self._check_in_at
+
+    @check_in_at.setter
+    def check_in_at(self, value: Optional[datetime]) -> None:
+        self._check_in_at = self._validate_optional_date(  # type: ignore[assignment]
+            value, "check_in_at", "Thời điểm điểm danh"
+        )
+
+    @property
+    def status(self) -> str:
+        return self._status
+
+    @status.setter
+    def status(self, value: str) -> None:
+        self._status = self._validate_enum_value(
+            value, CheckInStatus, "status", "Trạng thái điểm danh"
+        )
+
+    @property
+    def denial_reason(self) -> Optional[str]:
+        return self._denial_reason
+
+    @denial_reason.setter
+    def denial_reason(self, value: Optional[str]) -> None:
+        self._denial_reason = self._validate_optional_text(
+            value, "denial_reason", "Lý do từ chối"
+        )
+
+    @property
+    def subscription_id(self) -> Optional[str]:
+        return self._subscription_id
+
+    @subscription_id.setter
+    def subscription_id(self, value: Optional[str]) -> None:
+        self._subscription_id = self._validate_optional_non_empty(
+            value, "subscription_id", "Mã thẻ hội viên"
+        )
+
+    @property
+    def verified_by_admin_id(self) -> Optional[str]:
+        return self._verified_by_admin_id
+
+    @verified_by_admin_id.setter
+    def verified_by_admin_id(self, value: Optional[str]) -> None:
+        self._verified_by_admin_id = self._validate_optional_non_empty(
+            value, "verified_by_admin_id", "Mã quản trị viên xác nhận"
+        )
 
     def get_check_in_id(self) -> str:
         return self.check_in_id
