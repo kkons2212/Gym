@@ -402,7 +402,7 @@ class MembersPage(QWidget):
         self.render_table(filtered)
 
     def open_register_dialog(self) -> None:
-        dialog = RegisterMemberDialog(self)
+        dialog = RegisterMemberDialog(self, member_service=self.member_service)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._load_members()
 

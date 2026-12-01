@@ -109,8 +109,10 @@ if not errorlevel 1 (
     docker info >nul 2>&1
     if not errorlevel 1 (
         echo [INFO] Docker dang bat. Dang dam bao MySQL container hoat dong...
-        docker-compose up -d mysql >nul 2>&1
-        echo [OK] MySQL Docker container da duoc kich hoat.
+        docker start gym_mysql_server >nul 2>&1
+        docker compose up -d mysql >nul 2>&1
+        timeout /t 2 /nobreak >nul 2>&1
+        echo [OK] Kiem tra Docker hoan tat.
     ) else (
         echo [CHU Y] Docker Desktop chua duoc bat. Ung dung van mo duoc nhung can Docker de co CSDL that.
     )
@@ -123,3 +125,4 @@ echo ========================================================
 echo [HOAN TAT] MOI TRUONG DA SAN SANG!
 echo ========================================================
 echo.
+exit /b 0

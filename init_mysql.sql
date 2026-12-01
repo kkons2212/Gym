@@ -6,6 +6,8 @@
 
 SET NAMES utf8mb4;
 SET CHARACTER SET utf8mb4;
+CREATE DATABASE IF NOT EXISTS `gym_management_db` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE `gym_management_db`;
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- 1. XÓA BẢNG THEO THỨ TỰ TỪ BẢNG PHỤ THUỘC ĐẾN BẢNG GỐC

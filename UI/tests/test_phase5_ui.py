@@ -18,6 +18,8 @@ from constants import (
 )
 from desktop_portal.dialogs import register_member_dialog as register_module
 from desktop_portal.dialogs import renew_upgrade_dialog as renew_module
+from desktop_portal.dialogs import cancel_subscription_dialog as cancel_module
+from desktop_portal.dialogs import edit_member_dialog as edit_module
 from desktop_portal.dialogs.cancel_subscription_dialog import (
     CancelSubscriptionDialog,
 )
@@ -149,6 +151,38 @@ def test_vietqr_registration_saves_only_after_confirmation(
         == PaymentMethod.VIETQR.value
     )
     assert service.registrations[0]["invoice_code"] == "HD-TEST-100"
+    assert service.registrations[0]["start_date"] == date.today()
+
+
+def test_register_dialog_effective_start_date_updates_end_date_and_persists():
+    plan = _plan()
+    service = _FakeMemberService(plan)
+    dialog = RegisterMemberDialog(member_service=service)
+    _fill_registration(dialog)
+
+    today_qd = QDate.currentDate()
+    assert dialog.dp_start_date.minimumDate() == today_qd
+    assert dialog.dp_start_date.date() == today_qd
+    assert dialog.txt_end_date.text() == today_qd.addDays(plan.duration_days).toString("dd/MM/yyyy")
+
+    # Past date blocked even if minimumDate constraint bypassed
+    past_qd = today_qd.addDays(-1)
+    dialog.dp_start_date.setMinimumDate(past_qd)
+    dialog.dp_start_date.setDate(past_qd)
+    dialog.save_member()
+    assert not dialog._errors["start_date"].isHidden()
+    assert "trước ngày hiện tại" in dialog._errors["start_date"].text()
+    assert len(service.validations) == 0
+
+    dialog.dp_start_date.setMinimumDate(today_qd)
+    future_qd = today_qd.addDays(7)
+    dialog.dp_start_date.setDate(future_qd)
+    assert dialog.txt_end_date.text() == future_qd.addDays(plan.duration_days).toString("dd/MM/yyyy")
+
+    dialog._show_success = lambda *args, **kwargs: None
+    dialog._persist_registration(plan, PaymentMethod.CASH.value, None)
+    assert len(service.registrations) == 1
+    assert service.registrations[0]["start_date"] == future_qd.toPyDate()
 
 
 def test_cancelled_vietqr_payment_does_not_register(monkeypatch):
@@ -447,6 +481,37 @@ def test_checkin_page_frozen_denial_shows_warning_and_log():
     assert page.table.item(0, 4).text() == "Từ chối (Đang bảo lưu)"
 
 
+def test_checkin_page_not_started_denial_shows_warning_and_start_date():
+    future_start = date(2026, 12, 10)
+    denial_reason = "Gói tập chưa đến ngày hiệu lực (bắt đầu từ 10/12/2026)."
+    err = CheckInDeniedException(
+        denial_reason,
+        username="HV000003",
+        check_in_id="CK000103",
+        denial_code="NOT_STARTED",
+        member_info={
+            "username": "HV000003",
+            "full_name": "Le C",
+            "plan_name": "Gói Standard",
+            "start_date": future_start,
+            "end_date": date(2027, 1, 9),
+            "status": "ACTIVE",
+        },
+    )
+    page = CheckInCounterPage(
+        checkin_service=_FakeCheckInService(err),
+        check_in_repo=_FakeCheckInRepository([]),
+    )
+    page.txt_search.setText("HV000003")
+    page.do_checkin()
+
+    assert page.status_title.text() == "GÓI TẬP CHƯA CÓ HIỆU LỰC"
+    assert page.badge_status.text() == "CHƯA HIỆU LỰC"
+    assert page.status_card.property("checkinStatus") == "warning"
+    assert "10/12/2026" in page.status_message.text()
+    assert page.lbl_member_name.text() == "Le C"
+
+
 def test_members_page_maps_live_summary_to_active_member():
     page = MembersPage(
         subscription_repo=_FakeMemberSummaryRepository()
@@ -596,7 +661,13 @@ def _sample_member_view(**overrides):
     return data
 
 
-def test_edit_member_dialog_prefill_validation_and_save():
+def test_edit_member_dialog_prefill_validation_and_save(monkeypatch):
+    info_calls = []
+    monkeypatch.setattr(
+        edit_module.QMessageBox,
+        "information",
+        lambda parent, title, text: info_calls.append((title, text)),
+    )
     service = _FakeLifecycleMemberService()
     dialog = EditMemberDialog(
         _sample_member_view(), member_service=service
@@ -636,6 +707,8 @@ def test_edit_member_dialog_prefill_validation_and_save():
         "gender": 2,
     }
     assert dialog.result_data["full_name"] == "Nguyen Van A Updated"
+    assert len(info_calls) == 1
+    assert "Nguyen Van A Updated" in info_calls[0][1]
 
 
 def test_freeze_subscription_dialog_projection_and_confirm():
@@ -683,7 +756,13 @@ def test_freeze_subscription_dialog_projection_and_confirm():
     }
 
 
-def test_cancel_subscription_dialog_validation_and_confirm():
+def test_cancel_subscription_dialog_validation_and_confirm(monkeypatch):
+    info_calls = []
+    monkeypatch.setattr(
+        cancel_module.QMessageBox,
+        "information",
+        lambda parent, title, text: info_calls.append((title, text)),
+    )
     service = _FakeLifecycleMemberService()
     dialog = CancelSubscriptionDialog(
         _sample_member_view(), member_service=service
@@ -705,6 +784,8 @@ def test_cancel_subscription_dialog_validation_and_confirm():
             "reason": "Khách hàng chuyển chỗ ở xa phòng tập",
         }
     ]
+    assert len(info_calls) == 1
+    assert "thành công" in info_calls[0][1].lower()
 
 
 class _FakeLifecycleSummaryRepository:
