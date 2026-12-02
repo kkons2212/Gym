@@ -10,7 +10,7 @@ from uuid import uuid4
 import mysql.connector
 import pytest
 
-from database.db_connection import db
+from Database.db_connection import db
 from exceptions import DatabaseTransactionException
 from models.check_in_log import CheckInLog
 from models.invoice import Invoice

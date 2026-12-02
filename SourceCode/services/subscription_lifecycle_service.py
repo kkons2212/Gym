@@ -6,7 +6,7 @@ from datetime import date
 from typing import Any, Dict, Optional
 
 from constants import PaymentMethod
-from database.db_connection import db
+from Database.db_connection import db
 from exceptions import PackageNotFoundException, ValidationException
 from models.admin import Admin
 from models.invoice import Invoice

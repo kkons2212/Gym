@@ -7,7 +7,7 @@ from datetime import date
 from typing import Any, Dict, Optional, Tuple
 
 from constants import PaymentMethod
-from database.db_connection import db
+from Database.db_connection import db
 from exceptions import (
     DuplicateUserException,
     PackageNotFoundException,

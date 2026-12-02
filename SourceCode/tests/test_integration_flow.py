@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import pytest
 from constants import CheckInMethod, CheckInStatus, PaymentMethod, SubscriptionStatus
-from database.db_connection import db
+from Database.db_connection import db
 from services.checkin_service import CheckInService
 from services.member_account_service import MemberAccountService
 

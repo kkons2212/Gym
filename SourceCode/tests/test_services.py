@@ -22,7 +22,7 @@ from exceptions import (
 from services.checkin_service import CheckInService
 from services.member_account_service import MemberAccountService
 from services.vietqr_service import VietQrService
-from database.db_connection import db
+from Database.db_connection import db
 
 
 @pytest.fixture(scope="module")

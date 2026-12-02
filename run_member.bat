@@ -3,7 +3,7 @@ chcp 65001 >nul
 title He Thong Gym - Cong Hoi Vien (Member Web)
 cd /d "%~dp0"
 set PYTHONIOENCODING=utf-8
-set PYTHONPATH=%~dp0;%~dp0UI;%PYTHONPATH%
+set PYTHONPATH=%~dp0;%~dp0SourceCode;%PYTHONPATH%
 
 echo ========================================================
 echo  KHOI CHAY: CONG HOI VIEN THE THAO (MEMBER WEB)
@@ -19,7 +19,7 @@ if errorlevel 1 (
 
 rem 2. Khoi chay ung dung giao dien
 echo [RUN] Dang khoi chay giao dien...
-".venv\Scripts\python.exe" UI\main_member.py
+".venv\Scripts\python.exe" SourceCode\main_member.py
 if errorlevel 1 (
     echo.
     echo ========================================================

@@ -8,7 +8,7 @@
 
 ### 1. Cổng Quản Trị Viên (Admin Desktop)
 - **Chạy file**: [run_admin.bat](file:///c:/Users/ASUS/OneDrive/Desktop/Gym/run_admin.bat)
-- **Lệnh Python**: `& .venv\Scripts\python.exe UI\main_admin.py`
+- **Lệnh Python**: `& .venv\Scripts\python.exe SourceCode\main_admin.py`
 - **Màn hình**:
   - Giao diện đăng nhập quản trị (Tài khoản mẫu: `admin`).
   - Quầy điểm danh (Quét mã QR qua Webcam & nhập tay).
@@ -23,7 +23,7 @@
 
 ### 2. Cổng Hội Viên Thể Thao (Member Web Portal)
 - **Chạy file**: [run_member.bat](file:///c:/Users/ASUS/OneDrive/Desktop/Gym/run_member.bat)
-- **Lệnh Python**: `& .venv\Scripts\python.exe UI\main_member.py`
+- **Lệnh Python**: `& .venv\Scripts\python.exe SourceCode\main_member.py`
 - **Màn hình**:
   - Giao diện đăng nhập hội viên (Tài khoản mẫu: `HV-1001`, `0987654321`).
   - Thẻ hội viên điện tử & mã QR cá nhân check-in.
@@ -36,7 +36,7 @@
 
 ### 3. Cổng Huấn Luyện Viên Cá Nhân (Trainer PT Web Portal)
 - **Chạy file**: [run_pt.bat](file:///c:/Users/ASUS/OneDrive/Desktop/Gym/run_pt.bat)
-- **Lệnh Python**: `& .venv\Scripts\python.exe UI\main_pt.py`
+- **Lệnh Python**: `& .venv\Scripts\python.exe SourceCode\main_pt.py`
 - **Màn hình**:
   - Giao diện đăng nhập HLV (Tài khoản mẫu: `pt_hung`, `pt_mai`).
   - Lịch dạy trong tuần & xác nhận hoàn tất buổi tập.

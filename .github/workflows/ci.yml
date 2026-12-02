@@ -62,15 +62,15 @@ jobs:
       - name: "Quality Gate 1: Syntax & Critical Lint Check (flake8)"
         run: |
           # Stop the build if there are Python syntax errors or undefined names
-          flake8 UI --count --select=E9,F63,F7,F82 --show-source --statistics
+          flake8 SourceCode --count --select=E9,F63,F7,F82 --show-source --statistics
 
       - name: "Quality Gate 2: MySQL Schema DDL & Seed Data Migration"
         run: |
-          if [ -f "database/init_mysql.sql" ]; then
-            mysql -h 127.0.0.1 -P 3306 -u gym_user -pgym_password@2026 gym_management_db < database/init_mysql.sql
-            echo "database/init_mysql.sql applied successfully."
+          if [ -f "Database/init_mysql.sql" ]; then
+            mysql -h 127.0.0.1 -P 3306 -u gym_user -pgym_password@2026 gym_management_db < Database/init_mysql.sql
+            echo "Database/init_mysql.sql applied successfully."
           else
-            echo "database/init_mysql.sql not found; skipping migration."
+            echo "Database/init_mysql.sql not found; skipping migration."
           fi
 
       - name: "Quality Gate 3: Unit & Integration Tests (pytest)"
@@ -81,10 +81,10 @@ jobs:
           DB_USER: gym_user
           DB_PASSWORD: gym_password@2026
         run: |
-          if [ -d "UI/tests" ]; then
-            pytest UI/tests -v
+          if [ -d "SourceCode/tests" ]; then
+            pytest SourceCode/tests -v
           else
-            echo "UI/tests directory not found yet; skipping tests."
+            echo "SourceCode/tests directory not found yet; skipping tests."
           fi
 
       - name: "Quality Gate 4: PyQt6 Headless Smoke Test"

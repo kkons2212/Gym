@@ -12,7 +12,7 @@ if ui_dir not in sys.path:
 
 from constants import RoleID, SubscriptionStatus, PaymentMethod, DenialReason
 from exceptions import ValidationException, DatabaseTransactionException
-from database.db_connection import db
+from Database.db_connection import db
 from models.role import Role
 from models.user import User
 from models.package_plan import PackagePlan

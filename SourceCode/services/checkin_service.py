@@ -14,7 +14,7 @@ from constants import (
     CheckInMethod,
     DenialReason,
 )
-from database.db_connection import db
+from Database.db_connection import db
 from exceptions import CheckInDeniedException
 from models.admin import Admin
 from models.check_in_log import CheckInLog

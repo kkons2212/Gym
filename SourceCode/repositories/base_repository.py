@@ -9,7 +9,7 @@ from typing import Any, Dict, Generic, List, Optional, Sequence, Type, TypeVar
 import mysql.connector
 from mysql.connector.cursor import MySQLCursor
 
-from database.db_connection import db
+from Database.db_connection import db
 from exceptions import DatabaseTransactionException
 from models.base_model import BaseModel
 

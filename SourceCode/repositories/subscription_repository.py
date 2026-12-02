@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Type
 from mysql.connector.cursor import MySQLCursor
 
 from constants import RoleID, SubscriptionStatus
-from database.db_connection import db
+from Database.db_connection import db
 from models.member_subscription import MemberSubscription
 from repositories.base_repository import BaseRepository
 

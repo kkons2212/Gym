@@ -2,6 +2,6 @@
 try:
     from config.settings import Settings, settings
 except ImportError:
-    from UI.config.settings import Settings, settings
+    from SourceCode.config.settings import Settings, settings
 
 __all__ = ["Settings", "settings"]

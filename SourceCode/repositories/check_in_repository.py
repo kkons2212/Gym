@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 
 from mysql.connector.cursor import MySQLCursor
 
-from database.db_connection import db
+from Database.db_connection import db
 from models.check_in_log import CheckInLog
 from repositories.base_repository import BaseRepository
 
