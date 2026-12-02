@@ -49,7 +49,7 @@ c:\Users\nguye\Desktop\Gym\
 │   └── workflows/
 │       └── ci.yml                                      # GitHub Actions CI Workflow (Lint, DB DDL, Pytest, UI Smoke)
 ├── docker-compose.yml                                  # Cấu hình Docker chạy MySQL 8.0
-├── init_mysql.sql                                      # DDL MySQL chuyển đổi 1:1 từ GymManagement_Physical_Model.sql
+├── Database/S3_Nhom05_DB.sql                           # DDL MySQL chuyển đổi 1:1 từ GymManagement_Physical_Model.sql
 ├── .env.example                                        # Mẫu biến môi trường (Zero-Secrets)
 ├── requirements.txt                                    # Khai báo thư viện chuẩn Python 3.10.11
 │
@@ -146,13 +146,13 @@ flowchart LR
   * Môi trường: `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE=gym_management_db`, `MYSQL_USER=gym_user`, `MYSQL_PASSWORD=gym_password@2026`
   * Encoding: `--character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci`
   * Gắn volume bền vững: `gym_mysql_data:/var/lib/mysql`
-  * Tự động chạy script khởi tạo: `./init_mysql.sql:/docker-entrypoint-initdb.d/init_mysql.sql`
+  * Tự động chạy script khởi tạo: `./Database/S3_Nhom05_DB.sql:/docker-entrypoint-initdb.d/S3_Nhom05_DB.sql`
 * **Tiêu chí nghiệm thu (DoD):**
   * Lệnh `docker-compose up -d` khởi chạy container ở trạng thái `healthy` hoặc `running`.
   * Có thể kết nối qua cổng 3306 bằng tài khoản `gym_user`.
 
 #### - [x] Task 1.2 (TSK-02): Xây dựng kịch bản DDL MySQL từ `GymManagement_Physical_Model.sql`
-* **Tệp tin:** `init_mysql.sql`
+* **Tệp tin:** `Database/S3_Nhom05_DB.sql`
 * **Mục tiêu:** Tạo 7 bảng quan hệ khớp 100% tên bảng và tên cột với tài liệu vật lý, nạp dữ liệu mẫu ban đầu.
 * **Chi tiết thực thi:**
   1. Bảng `Role`: Khóa chính `RoleID VARCHAR(10)`. Seed data: `ADMIN`, `MEMBER`, `PT`.

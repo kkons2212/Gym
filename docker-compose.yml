@@ -16,7 +16,7 @@ services:
       - "${DB_PORT:-3306}:3306"
     volumes:
       - gym_mysql_data:/var/lib/mysql
-      - ./Database/init_mysql.sql:/docker-entrypoint-initdb.d/init_mysql.sql:ro
+      - ./Database/S3_Nhom05_DB.sql:/docker-entrypoint-initdb.d/S3_Nhom05_DB.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD:-rootpassword@2026}"]
       interval: 10s
