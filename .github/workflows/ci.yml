@@ -66,11 +66,11 @@ jobs:
 
       - name: "Quality Gate 2: MySQL Schema DDL & Seed Data Migration"
         run: |
-          if [ -f "init_mysql.sql" ]; then
-            mysql -h 127.0.0.1 -P 3306 -u gym_user -pgym_password@2026 gym_management_db < init_mysql.sql
-            echo "init_mysql.sql applied successfully."
+          if [ -f "database/init_mysql.sql" ]; then
+            mysql -h 127.0.0.1 -P 3306 -u gym_user -pgym_password@2026 gym_management_db < database/init_mysql.sql
+            echo "database/init_mysql.sql applied successfully."
           else
-            echo "init_mysql.sql not found; skipping migration."
+            echo "database/init_mysql.sql not found; skipping migration."
           fi
 
       - name: "Quality Gate 3: Unit & Integration Tests (pytest)"
