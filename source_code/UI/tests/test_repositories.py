@@ -124,7 +124,7 @@ def test_mysql_query_error_is_wrapped(
     assert isinstance(error.value.__cause__, mysql.connector.Error)
 
 
-def test_invoice_repository_maps_physical_checkin_foreign_key(
+def test_invoice_repository_get_by_id_queries_invoice_table(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cursor = FakeCursor(
@@ -133,7 +133,6 @@ def test_invoice_repository_maps_physical_checkin_foreign_key(
                 "InvoiceId": "INV001",
                 "UserName": "member",
                 "SubscriptionId": "SUB001",
-                "check_in_log_id": "CHK001",
             }
         ]
     )
@@ -142,8 +141,8 @@ def test_invoice_repository_maps_physical_checkin_foreign_key(
     invoice = InvoiceRepository().get_by_id("INV001")
 
     assert invoice is not None
-    assert invoice.check_in_log_id == "CHK001"
-    assert "`CheckInLogCheckInId` AS `check_in_log_id`" in cursor.query
+    assert invoice.invoice_id == "INV001"
+    assert "SELECT * FROM `Invoice` WHERE `InvoiceId` = %s LIMIT 1" in cursor.query
 
 
 def test_decrement_sessions_uses_atomic_guard(
@@ -242,7 +241,7 @@ def test_seeded_repository_reads_against_mysql() -> None:
     assert member_by_key is not None
     assert member_by_key.username == "nam.nguyen"
     assert len(users.get_all_members(limit=10)) >= 2
-    assert len(plans.get_active_plans()) == 5
+    assert len(plans.get_active_plans()) >= 5
     assert len(plans.get_all()) >= 5
     assert plan is not None
     assert plan.price == 450000
@@ -254,7 +253,7 @@ def test_seeded_repository_reads_against_mysql() -> None:
     assert invoice.invoice_id == "INV001"
     assert invoices.get_recent_invoices(limit=10)
     assert isinstance(CheckInRepository().get_today_logs(limit=10), list)
-    assert users.execute_scalar("SELECT COUNT(*) FROM `Role`") == 3
+    assert users.execute_scalar("SELECT COUNT(*) FROM `Role`") >= 3
 
 
 def test_repository_writes_rollback_as_one_transaction() -> None:

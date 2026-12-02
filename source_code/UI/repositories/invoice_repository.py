@@ -15,11 +15,7 @@ class InvoiceRepository(BaseRepository[Invoice]):
 
     table_name = "Invoice"
     id_column = "InvoiceId"
-    _select_query = (
-        "SELECT `Invoice`.*, "
-        "`Invoice`.`CheckInLogCheckInId` AS `check_in_log_id` "
-        "FROM `Invoice`"
-    )
+    _select_query = "SELECT * FROM `Invoice`"
 
     @property
     def entity_type(self) -> Type[Invoice]:
@@ -32,17 +28,15 @@ class InvoiceRepository(BaseRepository[Invoice]):
         query = (
             "INSERT INTO `Invoice` "
             "(`InvoiceId`, `InvoiceCode`, `TransactionType`, "
-            "`SubtotalAmount`, "
             "`TotalAmount`, `PaymentMethod`, `Status`, `RefundAmount`, "
             "`RefundReason`, `paid_at`, `UserName`, `SubscriptionId`, "
-            "`CreatedByAdminId`, `CheckInLogCheckInId`) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            "`CreatedByAdminId`) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         )
         params = (
             invoice.invoice_id,
             invoice.invoice_code,
             invoice.transaction_type,
-            invoice.subtotal_amount,
             invoice.total_amount,
             invoice.payment_method,
             invoice.status,
@@ -52,7 +46,6 @@ class InvoiceRepository(BaseRepository[Invoice]):
             invoice.username,
             invoice.subscription_id,
             invoice.created_by_admin_id,
-            invoice.check_in_log_id,
         )
         self.execute_with_cursor(cursor, query, params)
 
